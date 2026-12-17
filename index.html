@@ -1,0 +1,2326 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>給油/燃費メモ</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Inter & Noto Sans JP for crisp Japanese and tabular numerals -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+JP:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <!-- Tesseract.js for optional browser-side OCR (gracefully falls back if offline/blocked) -->
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"Noto Sans JP"', '"Inter"', 'system-ui', '-apple-system', 'sans-serif'],
+          },
+        },
+      },
+    };
+  </script>
+  <style>
+    /* Ensure aligned numeric columns for fuel economy, prices, and odometer readings */
+    .tabular-nums {
+      font-variant-numeric: tabular-nums;
+    }
+    /* Custom subtle scrollbar for wide tables on desktop/tablet */
+    ::-webkit-scrollbar {
+      width: 8px;
+      height: 8px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #f1f5f9;
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #cbd5e1;
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #94a3b8;
+    }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-900 antialiased selection:bg-sky-100 selection:text-sky-900">
+  <!-- App Container -->
+  <div id="app" class="min-h-screen flex flex-col">
+    <!-- Top Header -->
+    <header class="bg-white border-b border-slate-200 sticky top-0 z-30">
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-3">
+        <div class="flex items-center gap-3 min-w-0">
+          <div class="w-10 h-10 rounded-xl bg-sky-600 text-white flex items-center justify-center shrink-0 shadow-sm">
+            <!-- Fuel Pump SVG Icon -->
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M3 21h12M6 21V5a2 2 0 012-2h6a2 2 0 012 2v16M9 7h4M16 9h2a2 2 0 012 2v5a2 2 0 004 0v-4.5a2 2 0 00-.586-1.414l-2.414-2.414" />
+            </svg>
+          </div>
+          <div class="min-w-0">
+            <h1 class="text-base sm:text-lg font-bold text-slate-900 truncate">給油/燃費メモ</h1>
+            <p class="text-xs text-slate-500 hidden sm:block">レシート＆オドメーター記録・満タン法燃費計算・価格推移</p>
+          </div>
+        </div>
+
+        <!-- Header Data Actions -->
+        <div class="flex items-center gap-2 shrink-0 relative">
+          <button
+            id="btn-backup-menu"
+            type="button"
+            aria-expanded="false"
+            aria-controls="backup-popover"
+            class="px-3 py-2 text-xs sm:text-sm font-semibold rounded-xl border border-slate-300 bg-white text-slate-800 hover:bg-slate-50 active:bg-slate-100 transition cursor-pointer inline-flex items-center gap-1.5"
+          >
+            <span>バックアップ</span>
+            <svg class="w-4 h-4 text-slate-500" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" />
+            </svg>
+          </button>
+
+          <!-- Backup Popover Menu (Save with picker / Load / Delete All) -->
+          <div
+            id="backup-popover"
+            class="hidden absolute right-0 top-12 w-56 rounded-2xl bg-white border border-slate-200 shadow-lg py-1.5 z-40"
+            role="menu"
+          >
+            <button
+              id="menu-backup-save"
+              type="button"
+              role="menuitem"
+              class="w-full px-4 py-2.5 text-left text-xs sm:text-sm font-medium text-slate-800 hover:bg-slate-50 flex items-center justify-between cursor-pointer"
+            >
+              <span>保存（保存先を選択）</span>
+              <span class="text-[10px] text-slate-400">JSON</span>
+            </button>
+            <button
+              id="menu-backup-load"
+              type="button"
+              role="menuitem"
+              class="w-full px-4 py-2.5 text-left text-xs sm:text-sm font-medium text-slate-800 hover:bg-slate-50 flex items-center justify-between cursor-pointer"
+            >
+              <span>読込</span>
+              <span class="text-[10px] text-slate-400">JSON</span>
+            </button>
+            <div class="my-1 border-t border-slate-100"></div>
+            <button
+              id="menu-backup-delete-all"
+              type="button"
+              role="menuitem"
+              class="w-full px-4 py-2.5 text-left text-xs sm:text-sm font-semibold text-rose-600 hover:bg-rose-50 flex items-center justify-between cursor-pointer"
+            >
+              <span>全削除</span>
+              <span class="text-[10px] text-rose-400">注意</span>
+            </button>
+          </div>
+
+          <input id="input-import-json" type="file" accept="application/json,.json" class="hidden" />
+        </div>
+      </div>
+    </header>
+
+    <!-- Non-blocking Toast / Status Banner -->
+    <div id="toast-container" class="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 pt-4 empty:pt-0 space-y-2" aria-live="polite"></div>
+
+    <!-- Main Content -->
+    <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-6 space-y-5">
+      <!-- Summary KPI Cards (2-column grid for compact first-screen overview) -->
+      <section aria-label="燃費・給油サマリー" class="grid grid-cols-2 gap-3 sm:gap-4">
+        <!-- Latest Fuel Economy -->
+        <div class="bg-white rounded-2xl border border-slate-200 p-3.5 sm:p-5 shadow-xs min-w-0 flex flex-col justify-between">
+          <div>
+            <div class="flex items-start justify-between gap-1 text-[10px] sm:text-xs font-medium text-slate-500 leading-snug">
+              <span class="break-words">今回の燃費（満タン法）</span>
+              <span class="px-1.5 sm:px-2 py-0.5 rounded-full bg-sky-50 text-sky-700 font-semibold shrink-0 hidden sm:inline">直近区間</span>
+            </div>
+            <div class="mt-1.5 sm:mt-2 flex items-baseline gap-1 flex-wrap">
+              <span id="kpi-latest-mpg" class="text-xl sm:text-3xl font-bold text-slate-900 tabular-nums">—</span>
+              <span class="text-[11px] sm:text-sm font-medium text-slate-500">km/L</span>
+            </div>
+          </div>
+          <p id="kpi-latest-sub" class="mt-1.5 text-[10px] sm:text-xs text-slate-500 leading-snug break-words">前回満タン給油からの走行距離で算出</p>
+        </div>
+
+        <!-- Cumulative Fuel Economy -->
+        <div class="bg-white rounded-2xl border border-slate-200 p-3.5 sm:p-5 shadow-xs min-w-0 flex flex-col justify-between">
+          <div>
+            <div class="flex items-start justify-between gap-1 text-[10px] sm:text-xs font-medium text-slate-500 leading-snug">
+              <span class="break-words">累計燃費</span>
+              <span class="px-1.5 sm:px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-semibold shrink-0 hidden sm:inline">通算平均</span>
+            </div>
+            <div class="mt-1.5 sm:mt-2 flex items-baseline gap-1 flex-wrap">
+              <span id="kpi-cumulative-mpg" class="text-xl sm:text-3xl font-bold text-slate-900 tabular-nums">—</span>
+              <span class="text-[11px] sm:text-sm font-medium text-slate-500">km/L</span>
+            </div>
+          </div>
+          <p id="kpi-cumulative-sub" class="mt-1.5 text-[10px] sm:text-xs text-slate-500 leading-snug break-words">対象区間の総走行距離 ÷ 給油量</p>
+        </div>
+
+        <!-- Latest Unit Price -->
+        <div class="bg-white rounded-2xl border border-slate-200 p-3.5 sm:p-5 shadow-xs min-w-0 flex flex-col justify-between">
+          <div>
+            <div class="flex items-start justify-between gap-1 text-[10px] sm:text-xs font-medium text-slate-500 leading-snug">
+              <span class="break-words">直近ガソリン単価</span>
+              <span id="kpi-price-diff" class="px-1.5 sm:px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 font-semibold tabular-nums shrink-0 text-[10px] sm:text-xs">—</span>
+            </div>
+            <div class="mt-1.5 sm:mt-2 flex items-baseline gap-1 flex-wrap">
+              <span id="kpi-latest-price" class="text-xl sm:text-3xl font-bold text-slate-900 tabular-nums">—</span>
+              <span class="text-[11px] sm:text-sm font-medium text-slate-500">円/L</span>
+            </div>
+          </div>
+          <p id="kpi-price-sub" class="mt-1.5 text-[10px] sm:text-xs text-slate-500 leading-snug break-words">最新記録のレギュラー/ハイオク単価</p>
+        </div>
+
+        <!-- Cumulative Volume & Spend -->
+        <div class="bg-white rounded-2xl border border-slate-200 p-3.5 sm:p-5 shadow-xs min-w-0 flex flex-col justify-between">
+          <div>
+            <div class="flex items-start justify-between gap-1 text-[10px] sm:text-xs font-medium text-slate-500 leading-snug">
+              <span class="break-words">累計給油量 / 支出額</span>
+              <span id="kpi-record-count" class="px-1.5 sm:px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 font-semibold tabular-nums shrink-0 text-[10px] sm:text-xs">0件</span>
+            </div>
+            <div class="mt-1.5 sm:mt-2 flex items-baseline gap-1 flex-wrap">
+              <span id="kpi-total-cost" class="text-lg sm:text-3xl font-bold text-slate-900 tabular-nums">—</span>
+              <span class="text-[11px] sm:text-sm font-medium text-slate-500">円</span>
+            </div>
+          </div>
+          <p id="kpi-total-liters" class="mt-1.5 text-[10px] sm:text-xs text-slate-500 leading-snug tabular-nums break-words">総給油量: 0.00 L</p>
+        </div>
+      </section>
+
+      <!-- Main Two-Column Workspace -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <!-- Left Column: New Fuel Entry Form -->
+        <section aria-labelledby="form-heading" class="lg:col-span-5 bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-xs">
+          <div class="flex items-center justify-between gap-2 pb-4 border-b border-slate-100">
+            <div>
+              <h2 id="form-heading" class="text-base sm:text-lg font-bold text-slate-900">給油記録を追加</h2>
+              <p class="text-xs text-slate-500 mt-0.5">レシートとオドメーターの撮影・OCR読み取りに対応</p>
+            </div>
+            <button
+              id="btn-clear-form"
+              type="button"
+              class="text-xs font-medium text-slate-500 hover:text-slate-800 px-2.5 py-1.5 rounded-lg hover:bg-slate-100 transition cursor-pointer"
+            >
+              入力クリア
+            </button>
+          </div>
+
+          <form id="fuel-form" class="mt-5 space-y-5" novalidate>
+            <!-- Date & Station -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label for="input-date" class="block text-xs font-semibold text-slate-700 mb-1.5">
+                  給油日 <span class="text-rose-600">*</span>
+                </label>
+                <input
+                  id="input-date"
+                  name="date"
+                  type="date"
+                  required
+                  class="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-sky-500 focus:ring-2 focus:ring-sky-500/20 outline-none transition"
+                />
+              </div>
+              <div>
+                <label for="input-station" class="block text-xs font-semibold text-slate-700 mb-1.5">
+                  スタンド名／メモ（任意）
+                </label>
+                <input
+                  id="input-station"
+                  name="station"
+                  type="text"
+                  placeholder="例：ENEOS 西尾バイパス店"
+                  class="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-sky-500 focus:ring-2 focus:ring-sky-500/20 outline-none transition"
+                />
+              </div>
+            </div>
+
+            <!-- Photo Capture / Upload Inputs -->
+            <div class="space-y-4">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-semibold text-slate-700">写真撮影・画像選択（自動縮小して保存）</span>
+                <button
+                  id="btn-run-ocr"
+                  type="button"
+                  class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-sky-50 text-sky-700 hover:bg-sky-100 active:bg-sky-200/70 text-xs font-semibold transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M4 7v10m16-10v10M9 5h6m-6 14h6M7 9h10M7 15h10" />
+                  </svg>
+                  <span id="ocr-btn-label">画像から数字を読み取り (OCR)</span>
+                </button>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <!-- Receipt Photo -->
+                <div class="rounded-xl border border-dashed border-slate-300 bg-slate-50/70 p-3.5 flex flex-col justify-between">
+                  <div>
+                    <label for="input-receipt-photo" class="block text-xs font-semibold text-slate-700 mb-1">
+                      1. レシート写真
+                    </label>
+                    <p class="text-[11px] text-slate-500 mb-2.5">給油量・金額・単価の印字を撮影</p>
+                    <input
+                      id="input-receipt-photo"
+                      type="file"
+                      accept="image/*"
+                      capture="environment"
+                      class="block w-full text-xs text-slate-600 file:mr-2.5 file:py-2 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-slate-900 file:text-white hover:file:bg-slate-800 cursor-pointer"
+                    />
+                  </div>
+                  <div id="preview-receipt-box" class="mt-3 hidden">
+                    <div class="relative rounded-lg overflow-hidden border border-slate-200 bg-white aspect-[4/3]">
+                      <img id="preview-receipt-img" alt="レシートプレビュー" class="w-full h-full object-cover" />
+                      <button
+                        id="btn-clear-receipt"
+                        type="button"
+                        aria-label="レシート画像を削除"
+                        class="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-slate-900/75 text-white text-xs flex items-center justify-center hover:bg-slate-900 cursor-pointer"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Odometer Photo -->
+                <div class="rounded-xl border border-dashed border-slate-300 bg-slate-50/70 p-3.5 flex flex-col justify-between">
+                  <div>
+                    <label for="input-odometer-photo" class="block text-xs font-semibold text-slate-700 mb-1">
+                      2. オドメーター写真
+                    </label>
+                    <p class="text-[11px] text-slate-500 mb-2.5">総走行距離（ODO km）を撮影</p>
+                    <input
+                      id="input-odometer-photo"
+                      type="file"
+                      accept="image/*"
+                      capture="environment"
+                      class="block w-full text-xs text-slate-600 file:mr-2.5 file:py-2 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-slate-900 file:text-white hover:file:bg-slate-800 cursor-pointer"
+                    />
+                  </div>
+                  <div id="preview-odometer-box" class="mt-3 hidden">
+                    <div class="relative rounded-lg overflow-hidden border border-slate-200 bg-white aspect-[4/3]">
+                      <img id="preview-odometer-img" alt="オドメータープレビュー" class="w-full h-full object-cover" />
+                      <button
+                        id="btn-clear-odometer"
+                        type="button"
+                        aria-label="オドメーター画像を削除"
+                        class="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-slate-900/75 text-white text-xs flex items-center justify-center hover:bg-slate-900 cursor-pointer"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- OCR Status / Extracted Hints -->
+              <div id="ocr-status-box" class="hidden rounded-xl bg-slate-50 border border-slate-200 p-3 text-xs text-slate-600 space-y-1">
+                <div id="ocr-status-text" class="font-medium text-slate-800"></div>
+                <div id="ocr-raw-snippet" class="text-[11px] text-slate-500 break-all"></div>
+              </div>
+            </div>
+
+            <!-- Numeric Fields: Odometer, Liters, Total Cost, Unit Price -->
+            <div class="pt-2 border-t border-slate-100 space-y-4">
+              <div>
+                <label for="input-odometer" class="block text-xs font-semibold text-slate-700 mb-1.5">
+                  総走行距離（オドメーター） <span class="text-rose-600">*</span>
+                </label>
+                <div class="relative">
+                  <input
+                    id="input-odometer"
+                    name="odometer"
+                    type="number"
+                    step="0.1"
+                    min="0"
+                    required
+                    placeholder="例：45280"
+                    class="w-full rounded-xl border border-slate-300 bg-white pl-3.5 pr-12 py-2.5 text-sm font-semibold text-slate-900 tabular-nums placeholder:font-normal placeholder:text-slate-400 focus:border-sky-500 focus:ring-2 focus:ring-sky-500/20 outline-none transition"
+                  />
+                  <span class="absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-medium text-slate-400">km</span>
+                </div>
+                <p id="odometer-delta-preview" class="mt-1 text-xs text-slate-500 tabular-nums">前回満タンからの走行距離: —</p>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label for="input-liters" class="block text-xs font-semibold text-slate-700 mb-1.5">
+                    給油量 <span class="text-rose-600">*</span>
+                  </label>
+                  <div class="relative">
+                    <input
+                      id="input-liters"
+                      name="liters"
+                      type="number"
+                      step="0.01"
+                      min="0.01"
+                      required
+                      placeholder="32.50"
+                      class="w-full rounded-xl border border-slate-300 bg-white pl-3 pr-8 py-2.5 text-sm font-semibold text-slate-900 tabular-nums placeholder:font-normal placeholder:text-slate-400 focus:border-sky-500 focus:ring-2 focus:ring-sky-500/20 outline-none transition"
+                    />
+                    <span class="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-medium text-slate-400">L</span>
+                  </div>
+                </div>
+
+                <div>
+                  <label for="input-unit-price" class="block text-xs font-semibold text-slate-700 mb-1.5">
+                    単価
+                  </label>
+                  <div class="relative">
+                    <input
+                      id="input-unit-price"
+                      name="unitPrice"
+                      type="number"
+                      step="0.1"
+                      min="1"
+                      placeholder="172.0"
+                      class="w-full rounded-xl border border-slate-300 bg-white pl-3 pr-11 py-2.5 text-sm font-semibold text-slate-900 tabular-nums placeholder:font-normal placeholder:text-slate-400 focus:border-sky-500 focus:ring-2 focus:ring-sky-500/20 outline-none transition"
+                    />
+                    <span class="absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] font-medium text-slate-400">円/L</span>
+                  </div>
+                </div>
+
+                <div>
+                  <label for="input-total-cost" class="block text-xs font-semibold text-slate-700 mb-1.5">
+                    合計金額
+                  </label>
+                  <div class="relative">
+                    <input
+                      id="input-total-cost"
+                      name="totalCost"
+                      type="number"
+                      step="1"
+                      min="1"
+                      placeholder="5590"
+                      class="w-full rounded-xl border border-slate-300 bg-white pl-3 pr-8 py-2.5 text-sm font-semibold text-slate-900 tabular-nums placeholder:font-normal placeholder:text-slate-400 focus:border-sky-500 focus:ring-2 focus:ring-sky-500/20 outline-none transition"
+                    />
+                    <span class="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-medium text-slate-400">円</span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Auto-calculation hint & Full-tank checkbox -->
+              <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
+                <label class="inline-flex items-center gap-2.5 cursor-pointer select-none">
+                  <input
+                    id="input-full-tank"
+                    name="fullTank"
+                    type="checkbox"
+                    checked
+                    class="w-4 h-4 rounded border-slate-300 text-sky-600 focus:ring-sky-500 cursor-pointer"
+                  />
+                  <span class="text-xs sm:text-sm font-medium text-slate-800">満タン給油として記録する</span>
+                </label>
+
+                <div class="text-xs font-medium text-sky-700 bg-sky-50 px-3 py-1.5 rounded-lg tabular-nums">
+                  予想燃費: <span id="form-estimated-mpg" class="font-bold">—</span> km/L
+                </div>
+              </div>
+              <p class="text-[11px] text-slate-500">
+                ※ 給油量・単価・合計金額のうち2つを入力すると、残りの1つを自動補完します。
+              </p>
+            </div>
+
+            <!-- Form Validation Message -->
+            <div id="form-error" class="hidden rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2.5 text-xs font-medium text-rose-700"></div>
+
+            <!-- Submit Button -->
+            <button
+              id="btn-submit-record"
+              type="submit"
+              class="w-full py-3 px-4 rounded-xl bg-sky-600 hover:bg-sky-700 active:bg-sky-800 text-white font-semibold text-sm shadow-sm transition cursor-pointer"
+            >
+              給油記録を保存する
+            </button>
+          </form>
+        </section>
+
+        <!-- Right Column: Trend Chart & Record History -->
+        <div class="lg:col-span-7 space-y-6">
+          <!-- Price & Fuel Economy Trend Chart Card -->
+          <section aria-labelledby="chart-heading" class="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-xs">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
+              <div>
+                <h2 id="chart-heading" class="text-base sm:text-lg font-bold text-slate-900">ガソリン価格・燃費の推移</h2>
+                <p class="text-xs text-slate-500 mt-0.5">点をクリックまたはホバーすると詳細を表示します</p>
+              </div>
+
+              <!-- Metric Switcher -->
+              <div class="inline-flex rounded-xl bg-slate-100 p-1 self-start sm:self-auto" role="tablist" aria-label="グラフ表示切替">
+                <button
+                  id="tab-chart-price"
+                  type="button"
+                  role="tab"
+                  aria-selected="true"
+                  class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-white text-slate-900 shadow-2xs transition cursor-pointer"
+                >
+                  単価 (円/L)
+                </button>
+                <button
+                  id="tab-chart-mpg"
+                  type="button"
+                  role="tab"
+                  aria-selected="false"
+                  class="px-3 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:text-slate-900 transition cursor-pointer"
+                >
+                  燃費 (km/L)
+                </button>
+                <button
+                  id="tab-chart-both"
+                  type="button"
+                  role="tab"
+                  aria-selected="false"
+                  class="px-3 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:text-slate-900 transition cursor-pointer"
+                >
+                  両方比較
+                </button>
+              </div>
+            </div>
+
+            <!-- Selected Point Readout Bar -->
+            <div id="chart-inspector" class="mt-3 px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200/80 text-xs text-slate-700 flex flex-wrap items-center justify-between gap-2 tabular-nums">
+              <span id="chart-inspector-main" class="font-medium">データポイントを選択すると詳細が表示されます</span>
+              <span id="chart-inspector-sub" class="text-slate-500"></span>
+            </div>
+
+            <!-- Responsive SVG Chart Container -->
+            <div class="mt-4 relative w-full h-64 sm:h-72">
+              <svg id="trend-svg" class="w-full h-full overflow-visible select-none" role="img" aria-label="ガソリン価格と燃費の推移グラフ"></svg>
+              <div id="chart-empty-state" class="hidden absolute inset-0 flex flex-col items-center justify-center text-center bg-white/90 rounded-xl p-4">
+                <p class="text-sm font-semibold text-slate-700">表示できる推移データがまだありません</p>
+                <p class="text-xs text-slate-500 mt-1">給油記録を追加するか、「サンプル読込」をお試しください。</p>
+              </div>
+            </div>
+          </section>
+
+          <!-- Fuel Records List Card -->
+          <section aria-labelledby="records-heading" class="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-xs">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-slate-100">
+              <div>
+                <h2 id="records-heading" class="text-base sm:text-lg font-bold text-slate-900">給油記録の抽出・一覧・期間別集計</h2>
+                <p class="text-xs text-slate-500 mt-0.5">期間・キーワード・満タン区分で抽出し、合計金額や合計給油量を確認できます</p>
+              </div>
+              <div class="flex items-center gap-2 self-start sm:self-auto">
+                <button
+                  id="btn-reset-filters"
+                  type="button"
+                  class="px-3 py-1.5 text-xs font-medium rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 transition cursor-pointer"
+                >
+                  抽出クリア
+                </button>
+                <button
+                  id="btn-load-sample-inline"
+                  type="button"
+                  class="px-3 py-1.5 text-xs font-medium rounded-xl border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 transition cursor-pointer"
+                >
+                  サンプル読込
+                </button>
+              </div>
+            </div>
+
+            <!-- Filter / Extraction Controls -->
+            <div class="mt-4 rounded-xl bg-slate-50 border border-slate-200/80 p-3.5 space-y-3">
+              <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                <div>
+                  <label for="filter-start-date" class="block text-[11px] font-semibold text-slate-600 mb-1">開始日</label>
+                  <input
+                    id="filter-start-date"
+                    type="date"
+                    class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-sky-500 focus:ring-2 focus:ring-sky-500/20 outline-none"
+                  />
+                </div>
+                <div>
+                  <label for="filter-end-date" class="block text-[11px] font-semibold text-slate-600 mb-1">終了日</label>
+                  <input
+                    id="filter-end-date"
+                    type="date"
+                    class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-sky-500 focus:ring-2 focus:ring-sky-500/20 outline-none"
+                  />
+                </div>
+                <div>
+                  <label for="filter-tank-mode" class="block text-[11px] font-semibold text-slate-600 mb-1">給油区分</label>
+                  <select
+                    id="filter-tank-mode"
+                    class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-sky-500 focus:ring-2 focus:ring-sky-500/20 outline-none"
+                  >
+                    <option value="all">すべて</option>
+                    <option value="full">満タン給油のみ</option>
+                    <option value="partial">途中給油のみ</option>
+                  </select>
+                </div>
+                <div>
+                  <label for="filter-keyword" class="block text-[11px] font-semibold text-slate-600 mb-1">スタンド・メモ検索</label>
+                  <input
+                    id="filter-keyword"
+                    type="text"
+                    placeholder="例：ENEOS"
+                    class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-500 focus:ring-2 focus:ring-sky-500/20 outline-none"
+                  />
+                </div>
+              </div>
+
+              <!-- Quick Period Presets -->
+              <div class="flex flex-wrap items-center gap-1.5 pt-1">
+                <span class="text-[11px] font-medium text-slate-500 mr-1">クイック期間:</span>
+                <button type="button" data-preset="all" class="preset-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-sky-600 text-white cursor-pointer">全期間</button>
+                <button type="button" data-preset="this-month" class="preset-btn px-2.5 py-1 rounded-lg text-[11px] font-medium bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 cursor-pointer">今月</button>
+                <button type="button" data-preset="last-30" class="preset-btn px-2.5 py-1 rounded-lg text-[11px] font-medium bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 cursor-pointer">直近30日</button>
+                <button type="button" data-preset="last-90" class="preset-btn px-2.5 py-1 rounded-lg text-[11px] font-medium bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 cursor-pointer">直近90日</button>
+                <button type="button" data-preset="this-year" class="preset-btn px-2.5 py-1 rounded-lg text-[11px] font-medium bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 cursor-pointer">今年</button>
+              </div>
+            </div>
+
+            <!-- Filtered Totals Summary Strip -->
+            <div id="filtered-summary-strip" class="mt-3.5 grid grid-cols-2 sm:grid-cols-4 gap-2.5 tabular-nums">
+              <div class="rounded-xl border border-slate-200 bg-white p-3">
+                <div class="text-[11px] text-slate-500">抽出件数</div>
+                <div id="sum-filtered-count" class="text-base sm:text-lg font-bold text-slate-900 mt-0.5">0件</div>
+              </div>
+              <div class="rounded-xl border border-slate-200 bg-white p-3">
+                <div class="text-[11px] text-slate-500">合計給油量</div>
+                <div id="sum-filtered-liters" class="text-base sm:text-lg font-bold text-slate-900 mt-0.5">0.00 L</div>
+              </div>
+              <div class="rounded-xl border border-slate-200 bg-white p-3">
+                <div class="text-[11px] text-slate-500">合計金額</div>
+                <div id="sum-filtered-cost" class="text-base sm:text-lg font-bold text-slate-900 mt-0.5">0円</div>
+              </div>
+              <div class="rounded-xl border border-slate-200 bg-white p-3">
+                <div class="text-[11px] text-slate-500">平均単価</div>
+                <div id="sum-filtered-avg-price" class="text-base sm:text-lg font-bold text-slate-900 mt-0.5">— 円/L</div>
+              </div>
+            </div>
+
+            <!-- Period Breakdown Toggle & Table (Monthly / Yearly) -->
+            <div class="mt-4 rounded-xl border border-slate-200/90 bg-slate-50/40 p-3.5">
+              <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+                <div class="text-xs font-bold text-slate-800">期間別集計（抽出対象内）</div>
+                <div class="inline-flex rounded-lg bg-slate-200/70 p-0.5">
+                  <button id="btn-group-month" type="button" class="px-2.5 py-1 rounded-md text-[11px] font-semibold bg-white text-slate-900 shadow-2xs cursor-pointer">月別</button>
+                  <button id="btn-group-year" type="button" class="px-2.5 py-1 rounded-md text-[11px] font-medium text-slate-600 hover:text-slate-900 cursor-pointer">年別</button>
+                </div>
+              </div>
+              <div id="period-breakdown-empty" class="text-xs text-slate-400 py-2">集計対象のデータがありません。</div>
+              <div id="period-breakdown-wrapper" class="hidden overflow-x-auto">
+                <table class="w-full text-left border-collapse text-xs tabular-nums">
+                  <thead>
+                    <tr class="border-b border-slate-200 text-[11px] text-slate-500">
+                      <th class="py-1.5 pr-3">期間</th>
+                      <th class="py-1.5 px-2 text-right">回数</th>
+                      <th class="py-1.5 px-2 text-right">合計給油量</th>
+                      <th class="py-1.5 px-2 text-right">合計金額</th>
+                      <th class="py-1.5 pl-2 text-right">平均単価</th>
+                    </tr>
+                  </thead>
+                  <tbody id="period-breakdown-tbody" class="divide-y divide-slate-100"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <!-- Empty State -->
+            <div id="records-empty-state" class="hidden py-12 text-center space-y-3">
+              <div class="w-12 h-12 rounded-2xl bg-slate-100 text-slate-400 mx-auto flex items-center justify-center">
+                <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24" aria-hidden="true">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                </svg>
+              </div>
+              <div>
+                <p class="text-sm font-semibold text-slate-800">給油記録がまだありません</p>
+                <p class="text-xs text-slate-500 mt-1">左のフォームから記録を追加するか、サンプルデータを読み込んで確認できます。</p>
+              </div>
+              <button
+                id="btn-empty-load-sample"
+                type="button"
+                class="inline-flex items-center px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold transition cursor-pointer"
+              >
+                サンプル給油データを読み込む
+              </button>
+            </div>
+
+            <!-- Desktop / Tablet Table -->
+            <div id="records-table-wrapper" class="mt-4 overflow-x-auto hidden sm:block">
+              <table class="w-full text-left border-collapse">
+                <thead>
+                  <tr class="border-b border-slate-200 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+                    <th class="py-2.5 pr-3">日付 / スタンド</th>
+                    <th class="py-2.5 px-3 text-right">走行距離</th>
+                    <th class="py-2.5 px-3 text-right">区間</th>
+                    <th class="py-2.5 px-3 text-right">今回燃費</th>
+                    <th class="py-2.5 px-3 text-right">給油量</th>
+                    <th class="py-2.5 px-3 text-right">単価</th>
+                    <th class="py-2.5 px-3 text-right">金額</th>
+                    <th class="py-2.5 px-3 text-center">写真</th>
+                    <th class="py-2.5 pl-2 text-right">操作</th>
+                  </tr>
+                </thead>
+                <tbody id="records-tbody" class="divide-y divide-slate-100 text-xs sm:text-sm tabular-nums"></tbody>
+              </table>
+            </div>
+
+            <!-- Mobile Card List -->
+            <div id="records-mobile-list" class="mt-4 space-y-3 sm:hidden"></div>
+          </section>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- Photo Preview Modal -->
+  <div
+    id="photo-modal"
+    class="fixed inset-0 z-50 hidden bg-slate-950/75 backdrop-blur-2xs flex items-center justify-center p-4"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="photo-modal-title"
+  >
+    <div class="bg-white rounded-2xl max-w-2xl w-full overflow-hidden shadow-xl border border-slate-200">
+      <div class="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between">
+        <div>
+          <h3 id="photo-modal-title" class="text-sm font-bold text-slate-900">記録写真</h3>
+          <p id="photo-modal-subtitle" class="text-xs text-slate-500"></p>
+        </div>
+        <button
+          id="btn-close-photo-modal"
+          type="button"
+          class="w-8 h-8 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 flex items-center justify-center text-lg font-bold cursor-pointer"
+          aria-label="閉じる"
+        >
+          ×
+        </button>
+      </div>
+      <div class="p-5 bg-slate-50 grid grid-cols-1 sm:grid-cols-2 gap-4 max-h-[75vh] overflow-y-auto">
+        <div class="bg-white rounded-xl border border-slate-200 p-3">
+          <div class="text-xs font-semibold text-slate-700 mb-2">レシート</div>
+          <div id="modal-receipt-content" class="text-xs text-slate-400"></div>
+        </div>
+        <div class="bg-white rounded-xl border border-slate-200 p-3">
+          <div class="text-xs font-semibold text-slate-700 mb-2">オドメーター</div>
+          <div id="modal-odometer-content" class="text-xs text-slate-400"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Inline Confirmation Bar / Modal (No window.confirm used) -->
+  <div
+    id="confirm-modal"
+    class="fixed inset-0 z-50 hidden bg-slate-950/60 flex items-center justify-center p-4"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="confirm-modal-title"
+  >
+    <div class="bg-white rounded-2xl max-w-md w-full p-5 shadow-xl border border-slate-200 space-y-4">
+      <div>
+        <h3 id="confirm-modal-title" class="text-base font-bold text-slate-900">確認</h3>
+        <p id="confirm-modal-message" class="text-xs sm:text-sm text-slate-600 mt-1.5 leading-relaxed"></p>
+      </div>
+      <div class="flex items-center justify-end gap-2.5 pt-2">
+        <button
+          id="btn-confirm-cancel"
+          type="button"
+          class="px-4 py-2 rounded-xl border border-slate-200 text-xs sm:text-sm font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+        >
+          キャンセル
+        </button>
+        <button
+          id="btn-confirm-ok"
+          type="button"
+          class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-xs sm:text-sm font-semibold text-white cursor-pointer"
+        >
+          実行する
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =========================================================================
+      // 1. Constants & Storage Keys
+      // =========================================================================
+      const STORAGE_KEY = 'fuel_tracker_records_v1';
+      const MAX_IMAGE_WIDTH = 960;
+      const JPEG_QUALITY = 0.72;
+      // Guardrail threshold (km/L): trips exceeding this likely reflect a skipped refill
+      const SUSPECT_HIGH_MPG_THRESHOLD = 35.0;
+
+      // Sample realistic records for quick evaluation
+      const SAMPLE_RECORDS = [
+        {
+          id: 'sample-1',
+          date: '2026-09-12',
+          station: 'ENEOS 西尾バイパス店',
+          odometer: 42150,
+          liters: 34.2,
+          unitPrice: 174.0,
+          totalCost: 5951,
+          fullTank: true,
+          receiptPhoto: null,
+          odometerPhoto: null,
+        },
+        {
+          id: 'sample-2',
+          date: '2026-10-03',
+          station: '出光 アポロステーション',
+          odometer: 42718,
+          liters: 36.8,
+          unitPrice: 171.5,
+          totalCost: 6311,
+          fullTank: true,
+          receiptPhoto: null,
+          odometerPhoto: null,
+        },
+        {
+          id: 'sample-3',
+          date: '2026-10-25',
+          station: 'コスモ石油 セルフ',
+          odometer: 43264,
+          liters: 35.1,
+          unitPrice: 169.0,
+          totalCost: 5932,
+          fullTank: true,
+          receiptPhoto: null,
+          odometerPhoto: null,
+        },
+        {
+          id: 'sample-4',
+          date: '2026-11-16',
+          station: 'ENEOS 西尾バイパス店',
+          odometer: 43840,
+          liters: 37.4,
+          unitPrice: 173.0,
+          totalCost: 6470,
+          fullTank: true,
+          receiptPhoto: null,
+          odometerPhoto: null,
+        },
+        {
+          id: 'sample-5',
+          date: '2026-12-08',
+          station: 'Shell セルフステーション',
+          odometer: 44392,
+          liters: 34.9,
+          unitPrice: 175.5,
+      // Application State
+      // =========================================================================
+      const state = {
+        records: [],
+        draftReceiptPhoto: null,
+        draftOdometerPhoto: null,
+        chartMetric: 'price', // 'price' | 'mpg' | 'both'
+        selectedChartIndex: null,
+        isOcrRunning: false,
+        pendingConfirmAction: null,
+        filters: {
+          startDate: '',
+          endDate: '',
+          tankMode: 'all', // 'all' | 'full' | 'partial'
+          keyword: '',
+          preset: 'all',
+        },
+        periodGroupBy: 'month', // 'month' | 'year'
+      };
+
+      // =========================================================================
+      // 3. DOM References
+      // =========================================================================
+      const dom = {
+        toastContainer: document.getElementById('toast-container'),
+        // KPIs
+        kpiLatestMpg: document.getElementById('kpi-latest-mpg'),
+        kpiLatestSub: document.getElementById('kpi-latest-sub'),
+        kpiCumulativeMpg: document.getElementById('kpi-cumulative-mpg'),
+        kpiCumulativeSub: document.getElementById('kpi-cumulative-sub'),
+        kpiLatestPrice: document.getElementById('kpi-latest-price'),
+        kpiPriceDiff: document.getElementById('kpi-price-diff'),
+        kpiPriceSub: document.getElementById('kpi-price-sub'),
+        kpiTotalCost: document.getElementById('kpi-total-cost'),
+        kpiTotalLiters: document.getElementById('kpi-total-liters'),
+        kpiRecordCount: document.getElementById('kpi-record-count'),
+        // Form
+        form: document.getElementById('fuel-form'),
+        inputDate: document.getElementById('input-date'),
+        inputStation: document.getElementById('input-station'),
+        inputReceiptPhoto: document.getElementById('input-receipt-photo'),
+        inputOdometerPhoto: document.getElementById('input-odometer-photo'),
+        previewReceiptBox: document.getElementById('preview-receipt-box'),
+        previewReceiptImg: document.getElementById('preview-receipt-img'),
+        previewOdometerBox: document.getElementById('preview-odometer-box'),
+        previewOdometerImg: document.getElementById('preview-odometer-img'),
+        btnClearReceipt: document.getElementById('btn-clear-receipt'),
+        btnClearOdometer: document.getElementById('btn-clear-odometer'),
+        btnRunOcr: document.getElementById('btn-run-ocr'),
+        ocrBtnLabel: document.getElementById('ocr-btn-label'),
+        ocrStatusBox: document.getElementById('ocr-status-box'),
+        ocrStatusText: document.getElementById('ocr-status-text'),
+        ocrRawSnippet: document.getElementById('ocr-raw-snippet'),
+        inputOdometer: document.getElementById('input-odometer'),
+        odometerDeltaPreview: document.getElementById('odometer-delta-preview'),
+        inputLiters: document.getElementById('input-liters'),
+        inputUnitPrice: document.getElementById('input-unit-price'),
+        inputTotalCost: document.getElementById('input-total-cost'),
+        inputFullTank: document.getElementById('input-full-tank'),
+        formEstimatedMpg: document.getElementById('form-estimated-mpg'),
+        formError: document.getElementById('form-error'),
+        btnClearForm: document.getElementById('btn-clear-form'),
+        // Chart
+        tabChartPrice: document.getElementById('tab-chart-price'),
+        tabChartMpg: document.getElementById('tab-chart-mpg'),
+        tabChartBoth: document.getElementById('tab-chart-both'),
+        chartInspectorMain: document.getElementById('chart-inspector-main'),
+        chartInspectorSub: document.getElementById('chart-inspector-sub'),
+        trendSvg: document.getElementById('trend-svg'),
+        chartEmptyState: document.getElementById('chart-empty-state'),
+        // Records List
+        recordsEmptyState: document.getElementById('records-empty-state'),
+        recordsTableWrapper: document.getElementById('records-table-wrapper'),
+        recordsTbody: document.getElementById('records-tbody'),
+        recordsMobileList: document.getElementById('records-mobile-list'),
+        // Filter & Period Breakdown
+        filterStartDate: document.getElementById('filter-start-date'),
+        filterEndDate: document.getElementById('filter-end-date'),
+        filterTankMode: document.getElementById('filter-tank-mode'),
+        filterKeyword: document.getElementById('filter-keyword'),
+        btnResetFilters: document.getElementById('btn-reset-filters'),
+        sumFilteredCount: document.getElementById('sum-filtered-count'),
+        sumFilteredLiters: document.getElementById('sum-filtered-liters'),
+        sumFilteredCost: document.getElementById('sum-filtered-cost'),
+        sumFilteredAvgPrice: document.getElementById('sum-filtered-avg-price'),
+        btnGroupMonth: document.getElementById('btn-group-month'),
+        btnGroupYear: document.getElementById('btn-group-year'),
+        periodBreakdownEmpty: document.getElementById('period-breakdown-empty'),
+        periodBreakdownWrapper: document.getElementById('period-breakdown-wrapper'),
+        periodBreakdownTbody: document.getElementById('period-breakdown-tbody'),
+        // Backup Menu / Import / Export / Reset
+        btnBackupMenu: document.getElementById('btn-backup-menu'),
+        backupPopover: document.getElementById('backup-popover'),
+        menuBackupSave: document.getElementById('menu-backup-save'),
+        menuBackupLoad: document.getElementById('menu-backup-load'),
+        menuBackupDeleteAll: document.getElementById('menu-backup-delete-all'),
+        btnLoadSampleInline: document.getElementById('btn-load-sample-inline'),
+        btnEmptyLoadSample: document.getElementById('btn-empty-load-sample'),
+        inputImportJson: document.getElementById('input-import-json'),
+        // Photo Modal
+        photoModal: document.getElementById('photo-modal'),
+        photoModalTitle: document.getElementById('photo-modal-title'),
+        photoModalSubtitle: document.getElementById('photo-modal-subtitle'),
+        modalReceiptContent: document.getElementById('modal-receipt-content'),
+        modalOdometerContent: document.getElementById('modal-odometer-content'),
+        btnClosePhotoModal: document.getElementById('btn-close-photo-modal'),
+        // Confirm Modal
+        confirmModal: document.getElementById('confirm-modal'),
+        confirmModalTitle: document.getElementById('confirm-modal-title'),
+        confirmModalMessage: document.getElementById('confirm-modal-message'),
+        btnConfirmCancel: document.getElementById('btn-confirm-cancel'),
+        btnConfirmOk: document.getElementById('btn-confirm-ok'),
+      };
+
+      // =========================================================================
+      // 4. Utility & Formatting Helpers
+      // =========================================================================
+      function getTodayISO() {
+        const now = new Date();
+        const year = now.getFullYear();
+        const month = String(now.getMonth() + 1).padStart(2, '0');
+        const day = String(now.getDate()).padStart(2, '0');
+        return `${year}-${month}-${day}`;
+      }
+
+      function shiftDateISO(daysOffset) {
+        const d = new Date();
+        d.setDate(d.getDate() + daysOffset);
+        const year = d.getFullYear();
+        const month = String(d.getMonth() + 1).padStart(2, '0');
+        const day = String(d.getDate()).padStart(2, '0');
+        return `${year}-${month}-${day}`;
+      }
+
+      function openConfirm(title, message, onConfirm) {
+        state.pendingConfirmAction = onConfirm;
+        dom.confirmModalTitle.textContent = title;
+        dom.confirmModalMessage.textContent = message;
+        dom.confirmModal.classList.remove('hidden');
+      }
+
+      function closeConfirm() {
+        state.pendingConfirmAction = null;
+        dom.confirmModal.classList.add('hidden');
+      }
+
+      function formatNumber(val, decimals = 1) {
+        if (val === null || val === undefined || Number.isNaN(val) || !Number.isFinite(val)) {
+          return '—';
+        }
+        return Number(val).toLocaleString('ja-JP', {
+          minimumFractionDigits: decimals,
+          maximumFractionDigits: decimals,
+        });
+      }
+
+      function formatCurrency(val) {
+        if (val === null || val === undefined || Number.isNaN(val) || !Number.isFinite(val)) {
+          return '—';
+        }
+        return Math.round(Number(val)).toLocaleString('ja-JP');
+      }
+
+      // =========================================================================
+      // 5. Storage & Data Normalization
+      // =========================================================================
+      function sanitizeRecord(raw) {
+        if (!raw || typeof raw !== 'object') return null;
+        const odometer = Number(raw.odometer);
+        const liters = Number(raw.liters);
+        if (!Number.isFinite(odometer) || odometer < 0 || !Number.isFinite(liters) || liters <= 0) {
+          return null;
+        }
+
+        let unitPrice = Number(raw.unitPrice);
+        let totalCost = Number(raw.totalCost);
+
+        if (!Number.isFinite(unitPrice) || unitPrice <= 0) {
+          if (Number.isFinite(totalCost) && totalCost > 0) {
+            unitPrice = Number((totalCost / liters).toFixed(1));
+          } else {
+            unitPrice = 0;
+          }
+        }
+
+        if (!Number.isFinite(totalCost) || totalCost <= 0) {
+          if (unitPrice > 0) {
+            totalCost = Math.round(unitPrice * liters);
+          } else {
+            totalCost = 0;
+          }
+        }
+
+        const dateStr = typeof raw.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.date)
+          ? raw.date
+          : getTodayISO();
+
+        return {
+          id: typeof raw.id === 'string' && raw.id ? raw.id : `rec-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          date: dateStr,
+          station: typeof raw.station === 'string' ? raw.station.trim() : '',
+          odometer: Number(odometer.toFixed(1)),
+          liters: Number(liters.toFixed(2)),
+          unitPrice: Number(unitPrice.toFixed(1)),
+          totalCost: Math.round(totalCost),
+          fullTank: raw.fullTank !== false,
+          receiptPhoto: typeof raw.receiptPhoto === 'string' && raw.receiptPhoto.startsWith('data:image/') ? raw.receiptPhoto : null,
+          odometerPhoto: typeof raw.odometerPhoto === 'string' && raw.odometerPhoto.startsWith('data:image/') ? raw.odometerPhoto : null,
+        };
+      }
+
+      function saveRecords() {
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(state.records));
+        } catch (err) {
+          console.error('Failed to save to localStorage:', err);
+          showToast('保存容量の上限に達した可能性があります。写真を減らすかJSON出力をご利用ください。', 'warning');
+        }
+      }
+
+      function loadRecords() {
+        try {
+          const rawJson = localStorage.getItem(STORAGE_KEY);
+          if (!rawJson) {
+            state.records = [];
+            return;
+          }
+          const parsed = JSON.parse(rawJson);
+          if (!Array.isArray(parsed)) {
+            state.records = [];
+            return;
+          }
+          state.records = parsed.map(sanitizeRecord).filter(Boolean);
+        } catch (err) {
+          console.error('Failed to load records:', err);
+          state.records = [];
+        }
+      }
+
+      // =========================================================================
+      // 6. Fuel Economy Calculation Engine (Chronological + Full-Tank Logic)
+      // =========================================================================
+      /**
+       * Sorts records chronologically by date, then by odometer reading.
+       * Computes segment distance, trip fuel economy (km/L), and cumulative metrics.
+       */
+      function computeAnalytics(records) {
+        const sorted = [...records].sort((a, b) => {
+          if (a.date !== b.date) return a.date.localeCompare(b.date);
+          return a.odometer - b.odometer;
+        });
+
+        let lastFullTankIndex = -1;
+        let accumulatedFuelSinceFullTank = 0;
+
+        let totalSegmentDistance = 0;
+        let totalSegmentFuel = 0;
+        let excludedSuspectCount = 0;
+
+        const enriched = sorted.map((rec, idx) => {
+          let segmentDistance = null;
+          let segmentLiters = null;
+          let tripMpg = null;
+          let isSuspectSkippedRefill = false;
+
+          if (lastFullTankIndex !== -1) {
+            const prevFull = sorted[lastFullTankIndex];
+            const distDelta = rec.odometer - prevFull.odometer;
+            const fuelSum = accumulatedFuelSinceFullTank + rec.liters;
+
+            if (distDelta > 0 && fuelSum > 0) {
+              segmentDistance = Number(distDelta.toFixed(1));
+              segmentLiters = Number(fuelSum.toFixed(2));
+              if (rec.fullTank) {
+                tripMpg = distDelta / fuelSum;
+                if (tripMpg > SUSPECT_HIGH_MPG_THRESHOLD) {
+                  isSuspectSkippedRefill = true;
+                }
+              }
+            }
+          }
+
+          if (rec.fullTank) {
+            // Exclude abnormally high trip fuel economy from cumulative totals
+            // so a skipped refill does not heavily distort long-term average MPG.
+            if (segmentDistance !== null && segmentLiters !== null && tripMpg !== null) {
+              if (!isSuspectSkippedRefill) {
+                totalSegmentDistance += segmentDistance;
+                totalSegmentFuel += segmentLiters;
+              } else {
+                excludedSuspectCount++;
+              }
+            }
+            lastFullTankIndex = idx;
+            accumulatedFuelSinceFullTank = 0;
+          } else {
+            accumulatedFuelSinceFullTank += rec.liters;
+          }
+
+          return {
+            ...rec,
+            segmentDistance,
+            segmentLiters,
+            tripMpg,
+            isSuspectSkippedRefill,
+          };
+        });
+
+        const cumulativeMpg = totalSegmentFuel > 0 ? totalSegmentDistance / totalSegmentFuel : null;
+
+        // Latest full-tank trip MPG
+        let latestTripMpg = null;
+        let latestTripRec = null;
+        for (let i = enriched.length - 1; i >= 0; i--) {
+          if (enriched[i].tripMpg !== null) {
+            latestTripMpg = enriched[i].tripMpg;
+            latestTripRec = enriched[i];
+            break;
+          }
+        }
+
+        // Latest unit price & delta from previous
+        const latestRec = enriched.length > 0 ? enriched[enriched.length - 1] : null;
+        const prevRec = enriched.length > 1 ? enriched[enriched.length - 2] : null;
+        const priceDiff =
+          latestRec && prevRec && latestRec.unitPrice > 0 && prevRec.unitPrice > 0
+            ? Number((latestRec.unitPrice - prevRec.unitPrice).toFixed(1))
+            : null;
+
+        // Totals across all records
+        const totalLiters = enriched.reduce((sum, r) => sum + r.liters, 0);
+        const totalCost = enriched.reduce((sum, r) => sum + r.totalCost, 0);
+
+        return {
+          chronological: enriched,
+          latestTripMpg,
+          latestTripRec,
+          cumulativeMpg,
+          totalSegmentDistance,
+          totalSegmentFuel,
+          latestRec,
+          priceDiff,
+          totalLiters,
+          totalCost,
+          excludedSuspectCount,
+        };
+      }
+
+      // =========================================================================
+      // 7. Image Compression & OCR Helper
+      // =========================================================================
+      function compressImageFile(file) {
+        return new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onerror = () => reject(new Error('ファイルの読み込みに失敗しました'));
+          reader.onload = () => {
+            const img = new Image();
+            img.onerror = () => reject(new Error('画像のデコードに失敗しました'));
+            img.onload = () => {
+              let targetW = img.width;
+              let targetH = img.height;
+              if (targetW > MAX_IMAGE_WIDTH) {
+                targetH = Math.round((targetH * MAX_IMAGE_WIDTH) / targetW);
+                targetW = MAX_IMAGE_WIDTH;
+              }
+              const canvas = document.createElement('canvas');
+              canvas.width = targetW;
+              canvas.height = targetH;
+              const ctx = canvas.getContext('2d');
+              ctx.drawImage(img, 0, 0, targetW, targetH);
+              const dataUrl = canvas.toDataURL('image/jpeg', JPEG_QUALITY);
+              resolve(dataUrl);
+            };
+            img.src = reader.result;
+          };
+          reader.readAsDataURL(file);
+        });
+      }
+
+      /**
+       * Parses OCR text to extract plausible fuel liters, unit price, total cost, or odometer km.
+       */
+      function parseOcrNumbers(rawText, mode) {
+        const normalized = String(rawText || '')
+          .replace(/[０-９]/g, (s) => String.fromCharCode(s.charCodeAt(0) - 0xfee0))
+          .replace(/[．。]/g, '.')
+          .replace(/[，,]/g, '');
+
+        const lines = normalized.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+        const result = {
+          liters: null,
+          unitPrice: null,
+          totalCost: null,
+          odometer: null,
+        };
+
+        if (mode === 'odometer') {
+          // Look for 4 to 7 digit odometer numbers (optional decimal)
+          const candidates = [];
+          for (const line of lines) {
+            const matches = line.match(/\b\d{4,7}(?:\.\d)?\b/g) || [];
+            for (const m of matches) {
+              const num = Number(m);
+              if (num >= 100 && num <= 9999999) {
+                const hasKeyword = /(odo|走行|km|距離)/i.test(line);
+                candidates.push({ num, score: hasKeyword ? 10 : 1 });
+              }
+            }
+          }
+          candidates.sort((a, b) => b.score - a.score || b.num - a.num);
+          if (candidates.length > 0) {
+            result.odometer = candidates[0].num;
+          }
+          return result;
+        }
+
+        // Receipt mode: liters (e.g. 32.45L), unit price (e.g. 172円 or @172), total cost (e.g. 5,581円)
+        for (const line of lines) {
+          if (result.liters === null) {
+            const lMatch = line.match(/(\d{1,3}\.\d{1,2})\s*(?:L|l|リットル)?(?:\s|$)/);
+            if (lMatch) {
+              const v = Number(lMatch[1]);
+              if (v > 1 && v < 300) result.liters = v;
+            }
+          }
+          if (result.unitPrice === null) {
+            const pMatch = line.match(/(?:単価|@|＠)?\s*(\d{2,3}(?:\.\d)?)\s*(?:円\/L|円)/i);
+            if (pMatch) {
+              const v = Number(pMatch[1]);
+              if (v >= 80 && v <= 400) result.unitPrice = v;
+            }
+          }
+          if (result.totalCost === null) {
+            const cMatch = line.match(/(?:合計|税込|請求|金額)?\s*[¥\\]?\s*(\d{3,6})\s*円?/);
+            if (cMatch) {
+              const v = Number(cMatch[1]);
+              if (v >= 500 && v <= 100000) result.totalCost = v;
+            }
+          }
+        }
+
+        return result;
+      }
+
+      async function runOcrOnSelectedPhotos() {
+        const hasReceipt = Boolean(state.draftReceiptPhoto);
+        const hasOdometer = Boolean(state.draftOdometerPhoto);
+
+        if (!hasReceipt && !hasOdometer) {
+          showToast('先にレシートまたはオドメーターの画像を選択してください。', 'warning');
+          return;
+        }
+
+        if (typeof Tesseract === 'undefined' || !Tesseract.recognize) {
+          showToast('OCRエンジンを読み込めませんでした。数値を手動で入力してください。', 'warning');
+          dom.ocrStatusBox.classList.remove('hidden');
+          dom.ocrStatusText.textContent = 'OCRライブラリが利用できないため、手動入力モードで動作しています。';
+          dom.ocrRawSnippet.textContent = '';
+          return;
+        }
+
+        state.isOcrRunning = true;
+        dom.btnRunOcr.disabled = true;
+        dom.ocrBtnLabel.textContent = '認識中...';
+        dom.ocrStatusBox.classList.remove('hidden');
+        dom.ocrStatusText.textContent = '画像から数値を読み取っています（初回は辞書読み込みに数秒かかる場合があります）...';
+        dom.ocrRawSnippet.textContent = '';
+
+        const snippets = [];
+        let appliedCount = 0;
+
+        try {
+          if (hasOdometer) {
+            const { data } = await Tesseract.recognize(state.draftOdometerPhoto, 'eng');
+            const parsedOdo = parseOcrNumbers(data.text, 'odometer');
+            snippets.push(`[メーター] ${data.text.replace(/\s+/g, ' ').trim().slice(0, 80)}`);
+            if (parsedOdo.odometer !== null && !dom.inputOdometer.value) {
+              dom.inputOdometer.value = parsedOdo.odometer;
+              appliedCount++;
+            } else if (parsedOdo.odometer !== null) {
+              dom.inputOdometer.value = parsedOdo.odometer;
+              appliedCount++;
+            }
+          }
+
+          if (hasReceipt) {
+            const { data } = await Tesseract.recognize(state.draftReceiptPhoto, 'eng+jpn');
+            const parsedRec = parseOcrNumbers(data.text, 'receipt');
+            snippets.push(`[レシート] ${data.text.replace(/\s+/g, ' ').trim().slice(0, 100)}`);
+            if (parsedRec.liters !== null) {
+              dom.inputLiters.value = parsedRec.liters;
+              appliedCount++;
+            }
+            if (parsedRec.unitPrice !== null) {
+              dom.inputUnitPrice.value = parsedRec.unitPrice;
+              appliedCount++;
+            }
+            if (parsedRec.totalCost !== null) {
+              dom.inputTotalCost.value = parsedRec.totalCost;
+              appliedCount++;
+            }
+          }
+
+          syncPriceAndCostFields('ocr');
+          updateFormLiveCalculations();
+
+          dom.ocrStatusText.textContent =
+            appliedCount > 0
+              ? `OCRで${appliedCount}項目の候補を反映しました。誤認識がないか確認・修正してください。`
+              : '明確な数値候補を自動抽出できませんでした。入力欄から直接ご入力ください。';
+          dom.ocrRawSnippet.textContent = snippets.join(' / ');
+        } catch (err) {
+          console.error('OCR error:', err);
+          dom.ocrStatusText.textContent = 'OCR読み取り中にエラーが発生しました。手動で数値を入力してください。';
+          dom.ocrRawSnippet.textContent = '※ 照明の反射や傾きがあると認識率が下がることがあります。';
+          showToast('OCR読み取りに失敗しました。手動入力をご利用ください。', 'warning');
+        } finally {
+          state.isOcrRunning = false;
+          dom.btnRunOcr.disabled = false;
+          dom.ocrBtnLabel.textContent = '画像から数字を読み取り (OCR)';
+        }
+      }
+
+      // =========================================================================
+      // 8. Form Auto-Calculation & Validation
+      // =========================================================================
+      /**
+       * Mutual completion among liters, unitPrice, and totalCost.
+       */
+      function syncPriceAndCostFields(lastEdited) {
+        const liters = parseFloat(dom.inputLiters.value);
+        const unitPrice = parseFloat(dom.inputUnitPrice.value);
+        const totalCost = parseFloat(dom.inputTotalCost.value);
+
+        const hasL = Number.isFinite(liters) && liters > 0;
+        const hasP = Number.isFinite(unitPrice) && unitPrice > 0;
+        const hasC = Number.isFinite(totalCost) && totalCost > 0;
+
+        if (lastEdited === 'cost' && hasC && hasL) {
+          dom.inputUnitPrice.value = (totalCost / liters).toFixed(1);
+        } else if (lastEdited === 'price' && hasP && hasL) {
+          dom.inputTotalCost.value = Math.round(unitPrice * liters);
+        } else if (lastEdited === 'liters') {
+          if (hasP && hasL) {
+            dom.inputTotalCost.value = Math.round(unitPrice * liters);
+          } else if (hasC && hasL) {
+            dom.inputUnitPrice.value = (totalCost / liters).toFixed(1);
+          }
+        } else if (lastEdited === 'ocr') {
+          if (hasL && hasP && !hasC) {
+            dom.inputTotalCost.value = Math.round(unitPrice * liters);
+          } else if (hasL && hasC && !hasP) {
+            dom.inputUnitPrice.value = (totalCost / liters).toFixed(1);
+          }
+        }
+      }
+
+      function updateFormLiveCalculations() {
+        const odo = parseFloat(dom.inputOdometer.value);
+        const liters = parseFloat(dom.inputLiters.value);
+        const fullTank = dom.inputFullTank.checked;
+
+        const analytics = computeAnalytics(state.records);
+        const lastFull = [...analytics.chronological].reverse().find((r) => r.fullTank);
+
+        if (Number.isFinite(odo) && lastFull) {
+          const delta = odo - lastFull.odometer;
+          if (delta > 0) {
+            dom.odometerDeltaPreview.textContent = `前回満タン(${lastFull.odometer.toLocaleString('ja-JP')}km)からの走行距離: +${formatNumber(delta, 1)} km`;
+            if (Number.isFinite(liters) && liters > 0 && fullTank) {
+              dom.formEstimatedMpg.textContent = formatNumber(delta / liters, 1);
+            } else {
+              dom.formEstimatedMpg.textContent = '—';
+            }
+            return;
+          }
+        }
+
+        dom.odometerDeltaPreview.textContent = lastFull
+          ? `前回満タン記録: ${lastFull.date} (${lastFull.odometer.toLocaleString('ja-JP')} km)`
+          : '初回記録または満タン記録待ち';
+        dom.formEstimatedMpg.textContent = '—';
+      }
+
+      function clearForm() {
+        dom.form.reset();
+        dom.inputDate.value = getTodayISO();
+        dom.inputFullTank.checked = true;
+        state.draftReceiptPhoto = null;
+        state.draftOdometerPhoto = null;
+        dom.previewReceiptBox.classList.add('hidden');
+        dom.previewReceiptImg.removeAttribute('src');
+        dom.previewOdometerBox.classList.add('hidden');
+        dom.previewOdometerImg.removeAttribute('src');
+        dom.ocrStatusBox.classList.add('hidden');
+        dom.formError.classList.add('hidden');
+        dom.formError.textContent = '';
+        updateFormLiveCalculations();
+      }
+
+      // =========================================================================
+      // 9. Rendering: KPIs, Trend Chart (SVG), and Record Lists
+      // =========================================================================
+      function renderKPIs(analytics) {
+        if (analytics.latestTripMpg !== null) {
+          dom.kpiLatestMpg.textContent = formatNumber(analytics.latestTripMpg, 1);
+          dom.kpiLatestSub.textContent = analytics.latestTripRec
+            ? `${analytics.latestTripRec.date} / 区間 ${formatNumber(analytics.latestTripRec.segmentDistance, 1)} km`
+            : '前回満タン給油からの走行距離で算出';
+        } else {
+          dom.kpiLatestMpg.textContent = '—';
+          dom.kpiLatestSub.textContent = '満タン給油が2回以上になると算出されます';
+        }
+
+        if (analytics.cumulativeMpg !== null) {
+          dom.kpiCumulativeMpg.textContent = formatNumber(analytics.cumulativeMpg, 1);
+          const suspectNote =
+            analytics.excludedSuspectCount > 0
+              ? `（漏れ疑い${analytics.excludedSuspectCount}区間除外）`
+              : '';
+          dom.kpiCumulativeSub.textContent = `対象 ${formatNumber(analytics.totalSegmentDistance, 0)} km / ${formatNumber(analytics.totalSegmentFuel, 1)} L ${suspectNote}`;
+        } else {
+          dom.kpiCumulativeMpg.textContent = '—';
+          dom.kpiCumulativeSub.textContent = '対象区間の総走行距離 ÷ 給油量';
+        }
+
+        if (analytics.latestRec && analytics.latestRec.unitPrice > 0) {
+          dom.kpiLatestPrice.textContent = formatNumber(analytics.latestRec.unitPrice, 1);
+          dom.kpiPriceSub.textContent = `${analytics.latestRec.date}${analytics.latestRec.station ? `・${analytics.latestRec.station}` : ''}`;
+        } else {
+          dom.kpiLatestPrice.textContent = '—';
+          dom.kpiPriceSub.textContent = '最新記録の単価を表示';
+        }
+
+        if (analytics.priceDiff !== null) {
+          const sign = analytics.priceDiff > 0 ? '+' : '';
+          dom.kpiPriceDiff.textContent = `前回比 ${sign}${formatNumber(analytics.priceDiff, 1)}円`;
+          dom.kpiPriceDiff.className =
+            analytics.priceDiff > 0
+              ? 'px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 font-semibold tabular-nums'
+              : analytics.priceDiff < 0
+              ? 'px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-semibold tabular-nums'
+              : 'px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 font-semibold tabular-nums';
+        } else {
+          dom.kpiPriceDiff.textContent = '—';
+          dom.kpiPriceDiff.className = 'px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 font-semibold tabular-nums';
+        }
+
+        dom.kpiRecordCount.textContent = `${state.records.length}件`;
+        dom.kpiTotalCost.textContent = state.records.length > 0 ? formatCurrency(analytics.totalCost) : '—';
+        dom.kpiTotalLiters.textContent = `総給油量: ${formatNumber(analytics.totalLiters, 2)} L`;
+      }
+
+      function updateChartInspector(point) {
+        if (!point) {
+          dom.chartInspectorMain.textContent = 'データポイントをクリックまたはホバーすると詳細を表示します';
+          dom.chartInspectorSub.textContent = '';
+          return;
+        }
+        const priceText = point.unitPrice > 0 ? `単価 ${formatNumber(point.unitPrice, 1)} 円/L` : '単価 —';
+        const mpgText = point.tripMpg !== null ? `燃費 ${formatNumber(point.tripMpg, 1)} km/L` : '燃費 —';
+        dom.chartInspectorMain.textContent = `${point.date}｜${priceText}｜${mpgText}`;
+        dom.chartInspectorSub.textContent = `${formatNumber(point.liters, 2)} L / ${formatCurrency(point.totalCost)} 円${point.station ? `（${point.station}）` : ''}`;
+      }
+
+      /**
+       * Renders a responsive SVG chart supporting unit price, fuel economy, or both.
+       */
+      function renderTrendChart(analytics) {
+        const points = analytics.chronological;
+        const svg = dom.trendSvg;
+
+        if (!points || points.length === 0) {
+          svg.innerHTML = '';
+          dom.chartEmptyState.classList.remove('hidden');
+          updateChartInspector(null);
+          return;
+        }
+
+        dom.chartEmptyState.classList.add('hidden');
+
+        // Default selection to latest point if none chosen or out of bounds
+        if (state.selectedChartIndex === null || state.selectedChartIndex >= points.length) {
+          state.selectedChartIndex = points.length - 1;
+        }
+        updateChartInspector(points[state.selectedChartIndex]);
+
+        const rect = svg.getBoundingClientRect();
+        const width = Math.max(rect.width || 560, 280);
+        const height = Math.max(rect.height || 260, 200);
+
+        const padLeft = 44;
+        const padRight = state.chartMetric === 'both' ? 44 : 18;
+        const padTop = 18;
+        const padBottom = 34;
+
+        const plotW = Math.max(width - padLeft - padRight, 60);
+        const plotH = Math.max(height - padTop - padBottom, 60);
+
+        const xAt = (i) => {
+          if (points.length === 1) return padLeft + plotW / 2;
+          return padLeft + (i / (points.length - 1)) * plotW;
+        };
+
+        // Price scale
+        const prices = points.map((p) => p.unitPrice).filter((v) => v > 0);
+        const minPrice = prices.length ? Math.floor((Math.min(...prices) - 5) / 5) * 5 : 150;
+        const maxPrice = prices.length ? Math.ceil((Math.max(...prices) + 5) / 5) * 5 : 200;
+        const priceSpan = Math.max(maxPrice - minPrice, 10);
+        const yPrice = (val) => padTop + plotH - ((val - minPrice) / priceSpan) * plotH;
+
+        // MPG scale
+        const mpgs = points.map((p) => p.tripMpg).filter((v) => v !== null && v > 0);
+        const minMpg = mpgs.length ? Math.max(0, Math.floor((Math.min(...mpgs) - 2) / 2) * 2) : 5;
+        const maxMpg = mpgs.length ? Math.ceil((Math.max(...mpgs) + 2) / 2) * 2 : 25;
+        const mpgSpan = Math.max(maxMpg - minMpg, 4);
+        const yMpg = (val) => padTop + plotH - ((val - minMpg) / mpgSpan) * plotH;
+
+        const svgNs = 'http://www.w3.org/2000/svg';
+        const createEl = (tag, attrs = {}) => {
+          const node = document.createElementNS(svgNs, tag);
+          for (const [k, v] of Object.entries(attrs)) {
+            node.setAttribute(k, String(v));
+          }
+          return node;
+        };
+
+        svg.innerHTML = '';
+        svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+
+        // Horizontal grid lines (4 steps)
+        const steps = 4;
+        for (let s = 0; s <= steps; s++) {
+          const ratio = s / steps;
+          const y = padTop + plotH - ratio * plotH;
+          svg.appendChild(
+            createEl('line', {
+              x1: padLeft,
+              y1: y,
+              x2: padLeft + plotW,
+              y2: y,
+              stroke: '#e2e8f0',
+              'stroke-dasharray': s === 0 ? 'none' : '3 3',
+              'stroke-width': '1',
+            })
+          );
+
+          if (state.chartMetric === 'price' || state.chartMetric === 'both') {
+            const pVal = minPrice + ratio * priceSpan;
+            const label = createEl('text', {
+              x: padLeft - 8,
+              y: y + 4,
+              'text-anchor': 'end',
+              fill: '#64748b',
+              'font-size': '10',
+            });
+            label.textContent = Math.round(pVal);
+            svg.appendChild(label);
+          } else {
+            const mVal = minMpg + ratio * mpgSpan;
+            const label = createEl('text', {
+              x: padLeft - 8,
+              y: y + 4,
+              'text-anchor': 'end',
+              fill: '#64748b',
+              'font-size': '10',
+            });
+            label.textContent = formatNumber(mVal, 1);
+            svg.appendChild(label);
+          }
+
+          if (state.chartMetric === 'both') {
+            const mVal = minMpg + ratio * mpgSpan;
+            const rLabel = createEl('text', {
+              x: padLeft + plotW + 8,
+              y: y + 4,
+              'text-anchor': 'start',
+              fill: '#059669',
+              'font-size': '10',
+            });
+            rLabel.textContent = formatNumber(mVal, 1);
+            svg.appendChild(rLabel);
+          }
+        }
+
+        // X-axis date labels (show up to 6 evenly spaced labels)
+        const labelStep = Math.max(1, Math.ceil(points.length / 6));
+        points.forEach((pt, idx) => {
+          if (idx % labelStep === 0 || idx === points.length - 1) {
+            const shortDate = pt.date.slice(5); // MM-DD
+            const txt = createEl('text', {
+              x: xAt(idx),
+              y: height - 8,
+              'text-anchor': 'middle',
+              fill: '#64748b',
+              'font-size': '10',
+            });
+            txt.textContent = shortDate;
+            svg.appendChild(txt);
+          }
+        });
+
+        // Helper to build polyline path
+        const buildLinePath = (items, getY) => {
+          return items
+            .map((item, i) => `${i === 0 ? 'M' : 'L'} ${xAt(item.index).toFixed(1)} ${getY(item.val).toFixed(1)}`)
+            .join(' ');
+        };
+
+        // Draw Price Series
+        if (state.chartMetric === 'price' || state.chartMetric === 'both') {
+          const pricePts = points
+            .map((p, index) => ({ index, val: p.unitPrice }))
+            .filter((d) => d.val > 0);
+
+          if (pricePts.length > 0) {
+            if (pricePts.length > 1) {
+              svg.appendChild(
+      function getFilteredRecords(chronologicalRecords) {
+        const { startDate, endDate, tankMode, keyword } = state.filters;
+        const kw = keyword.trim().toLowerCase();
+
+        return chronologicalRecords.filter((rec) => {
+          if (startDate && rec.date < startDate) return false;
+          if (endDate && rec.date > endDate) return false;
+          if (tankMode === 'full' && !rec.fullTank) return false;
+          if (tankMode === 'partial' && rec.fullTank) return false;
+          if (kw && !(rec.station || '').toLowerCase().includes(kw)) return false;
+          return true;
+        });
+      }
+
+      function computePeriodBreakdown(filteredRecords, groupBy) {
+        const map = new Map();
+
+        filteredRecords.forEach((rec) => {
+          const key = groupBy === 'year' ? rec.date.slice(0, 4) + '年' : rec.date.slice(0, 7);
+          if (!map.has(key)) {
+            map.set(key, {
+              period: key,
+              count: 0,
+              liters: 0,
+              cost: 0,
+            });
+          }
+          const entry = map.get(key);
+          entry.count += 1;
+          entry.liters += rec.liters;
+          entry.cost += rec.totalCost;
+        });
+
+        return Array.from(map.values())
+          .sort((a, b) => b.period.localeCompare(a.period))
+          .map((item) => ({
+            ...item,
+            avgPrice: item.liters > 0 && item.cost > 0 ? item.cost / item.liters : null,
+          }));
+      }
+
+      function renderFilteredSummaryAndBreakdown(filteredRecords) {
+        const count = filteredRecords.length;
+        const totalLiters = filteredRecords.reduce((s, r) => s + r.liters, 0);
+        const totalCost = filteredRecords.reduce((s, r) => s + r.totalCost, 0);
+        const avgPrice = totalLiters > 0 && totalCost > 0 ? totalCost / totalLiters : null;
+
+        dom.sumFilteredCount.textContent = `${count}件`;
+        dom.sumFilteredLiters.textContent = `${formatNumber(totalLiters, 2)} L`;
+        dom.sumFilteredCost.textContent = `${formatCurrency(totalCost)}円`;
+        dom.sumFilteredAvgPrice.textContent = avgPrice !== null ? `${formatNumber(avgPrice, 1)} 円/L` : '— 円/L';
+
+        const breakdown = computePeriodBreakdown(filteredRecords, state.periodGroupBy);
+        if (breakdown.length === 0) {
+          dom.periodBreakdownEmpty.classList.remove('hidden');
+          dom.periodBreakdownWrapper.classList.add('hidden');
+          dom.periodBreakdownTbody.innerHTML = '';
+          return;
+        }
+
+        dom.periodBreakdownEmpty.classList.add('hidden');
+        dom.periodBreakdownWrapper.classList.remove('hidden');
+        dom.periodBreakdownTbody.innerHTML = '';
+
+        breakdown.forEach((row) => {
+          const tr = document.createElement('tr');
+          tr.className = 'hover:bg-white/80';
+          tr.innerHTML = `
+            <td class="py-1.5 pr-3 font-semibold text-slate-800">${row.period}</td>
+            <td class="py-1.5 px-2 text-right text-slate-600">${row.count}回</td>
+            <td class="py-1.5 px-2 text-right font-medium text-slate-800">${formatNumber(row.liters, 2)} L</td>
+            <td class="py-1.5 px-2 text-right font-semibold text-slate-900">${formatCurrency(row.cost)}円</td>
+            <td class="py-1.5 pl-2 text-right text-slate-600">${row.avgPrice !== null ? `${formatNumber(row.avgPrice, 1)}円` : '—'}</td>
+          `;
+          dom.periodBreakdownTbody.appendChild(tr);
+        });
+      }
+
+      function renderRecordsList(analytics) {
+        const filtered = getFilteredRecords(analytics.chronological);
+        renderFilteredSummaryAndBreakdown(filtered);
+
+        // Display newest first in table/cards for convenience
+        const reversed = [...filtered].reverse();
+
+        if (reversed.length === 0) {
+          dom.recordsEmptyState.classList.remove('hidden');
+          dom.recordsTableWrapper.classList.add('hidden');
+          dom.recordsMobileList.innerHTML = '';
+          return;
+        }
+
+        dom.recordsEmptyState.classList.add('hidden');
+        dom.recordsTableWrapper.classList.remove('hidden');
+        dom.recordsTbody.innerHTML = '';
+        dom.recordsMobileList.innerHTML = '';
+
+        reversed.forEach((rec) => {
+          const hasPhoto = Boolean(rec.receiptPhoto || rec.odometerPhoto);
+          const mpgBadge =
+            rec.tripMpg !== null
+              ? rec.isSuspectSkippedRefill
+                ? `<span class="inline-flex items-center px-2 py-0.5 rounded-md bg-amber-50 text-amber-700 font-bold text-xs" title="記録漏れの可能性があるため累計燃費からは除外">${formatNumber(rec.tripMpg, 1)} (漏れ疑い)</span>`
+                : `<span class="inline-flex items-center px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 font-bold text-xs">${formatNumber(rec.tripMpg, 1)}</span>`
+              : `<span class="text-slate-400 text-xs">—</span>`;
+
+          const fullTankTag = rec.fullTank
+            ? `<span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-sky-50 text-sky-700">満タン</span>`
+            : `<span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-50 text-amber-700">途中</span>`;
+
+          // Desktop Row
+          const tr = document.createElement('tr');
+          tr.className = 'hover:bg-slate-50/80 transition';
+          tr.innerHTML = `
+            <td class="py-3 pr-3">
+              <div class="font-semibold text-slate-900 flex items-center gap-1.5">
+                <span>${rec.date}</span>
+                ${fullTankTag}
+              </div>
+              <div class="text-xs text-slate-500 truncate max-w-[170px]">${rec.station || 'スタンド未入力'}</div>
+            </td>
+            <td class="py-3 px-3 text-right font-medium text-slate-800">${formatNumber(rec.odometer, 1)} km</td>
+            <td class="py-3 px-3 text-right text-slate-600">${rec.segmentDistance !== null ? `+${formatNumber(rec.segmentDistance, 1)} km` : '—'}</td>
+            <td class="py-3 px-3 text-right">${mpgBadge}</td>
+            <td class="py-3 px-3 text-right text-slate-800">${formatNumber(rec.liters, 2)} L</td>
+            <td class="py-3 px-3 text-right text-slate-700">${rec.unitPrice > 0 ? `${formatNumber(rec.unitPrice, 1)}円` : '—'}</td>
+            <td class="py-3 px-3 text-right font-semibold text-slate-900">${rec.totalCost > 0 ? `${formatCurrency(rec.totalCost)}円` : '—'}</td>
+            <td class="py-3 px-3 text-center">
+              ${
+                hasPhoto
+                  ? `<button type="button" data-photo-id="${rec.id}" class="btn-view-photo px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-medium text-slate-700 cursor-pointer">表示</button>`
+                  : `<span class="text-xs text-slate-300">なし</span>`
+              }
+            </td>
+            <td class="py-3 pl-2 text-right">
+              <button type="button" data-delete-id="${rec.id}" class="btn-delete-record px-2.5 py-1 rounded-lg text-xs font-medium text-rose-600 hover:bg-rose-50 cursor-pointer">削除</button>
+            </td>
+          `;
+          dom.recordsTbody.appendChild(tr);
+
+          // Mobile Card
+          const card = document.createElement('div');
+          card.className = 'rounded-xl border border-slate-200 bg-slate-50/50 p-3.5 space-y-2.5';
+          card.innerHTML = `
+            <div class="flex items-start justify-between gap-2">
+              <div>
+                <div class="flex items-center gap-2">
+                  <span class="text-sm font-bold text-slate-900">${rec.date}</span>
+                  ${fullTankTag}
+                </div>
+                <div class="text-xs text-slate-500 mt-0.5">${rec.station || 'スタンド未入力'}・ODO ${formatNumber(rec.odometer, 1)} km</div>
+              </div>
+              <div class="text-right">
+                <div class="text-xs text-slate-500">今回燃費</div>
+                <div class="mt-0.5">${mpgBadge} <span class="text-[11px] text-slate-500">km/L</span></div>
+              </div>
+            </div>
+            <div class="grid grid-cols-3 gap-2 pt-2 border-t border-slate-200/70 text-xs">
+              <div>
+                <span class="text-slate-400 block text-[11px]">給油量</span>
+                <span class="font-semibold text-slate-800">${formatNumber(rec.liters, 2)} L</span>
+              </div>
+              <div>
+                <span class="text-slate-400 block text-[11px]">単価</span>
+                <span class="font-semibold text-slate-800">${rec.unitPrice > 0 ? `${formatNumber(rec.unitPrice, 1)} 円/L` : '—'}</span>
+              </div>
+              <div>
+                <span class="text-slate-400 block text-[11px]">金額</span>
+                <span class="font-bold text-slate-900">${rec.totalCost > 0 ? `${formatCurrency(rec.totalCost)} 円` : '—'}</span>
+              </div>
+            </div>
+            <div class="flex items-center justify-between pt-1">
+              <span class="text-[11px] text-slate-500">区間: ${rec.segmentDistance !== null ? `+${formatNumber(rec.segmentDistance, 1)} km` : '—'}</span>
+              <div class="flex items-center gap-2">
+                ${
+                  hasPhoto
+                    ? `<button type="button" data-photo-id="${rec.id}" class="btn-view-photo px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 cursor-pointer">写真を見る</button>`
+                    : ''
+                }
+                <button type="button" data-delete-id="${rec.id}" class="btn-delete-record px-2.5 py-1 rounded-lg text-xs font-medium text-rose-600 hover:bg-rose-50 cursor-pointer">削除</button>
+              </div>
+            </div>
+          `;
+          dom.recordsMobileList.appendChild(card);
+        });
+      }
+
+      function renderAll() {
+        const analytics = computeAnalytics(state.records);
+        renderKPIs(analytics);
+        renderTrendChart(analytics);
+        renderRecordsList(analytics);
+        updateFormLiveCalculations();
+      }
+
+      // =========================================================================
+      // 10. Photo Modal & JSON Export/Import Handlers
+      // =========================================================================
+      function openPhotoModal(recordId) {
+        const rec = state.records.find((r) => r.id === recordId);
+        if (!rec) return;
+
+        dom.photoModalTitle.textContent = `${rec.date} の記録写真`;
+        dom.photoModalSubtitle.textContent = `${rec.station || 'スタンド未入力'}・走行距離 ${formatNumber(rec.odometer, 1)} km`;
+
+        dom.modalReceiptContent.innerHTML = rec.receiptPhoto
+          ? `<img src="${rec.receiptPhoto}" alt="レシート写真" class="w-full rounded-lg border border-slate-200 object-contain max-h-96" />`
+          : `<div class="py-12 text-center text-slate-400">レシート写真は保存されていません</div>`;
+
+        dom.modalOdometerContent.innerHTML = rec.odometerPhoto
+          ? `<img src="${rec.odometerPhoto}" alt="オドメーター写真" class="w-full rounded-lg border border-slate-200 object-contain max-h-96" />`
+          : `<div class="py-12 text-center text-slate-400">オドメーター写真は保存されていません</div>`;
+
+        dom.photoModal.classList.remove('hidden');
+      }
+
+      function closePhotoModal() {
+        dom.photoModal.classList.add('hidden');
+      }
+
+      function toggleBackupMenu(forceClose = false) {
+        if (forceClose) {
+          dom.backupPopover.classList.add('hidden');
+          dom.btnBackupMenu.setAttribute('aria-expanded', 'false');
+          return;
+        }
+        const willOpen = dom.backupPopover.classList.contains('hidden');
+        dom.backupPopover.classList.toggle('hidden', !willOpen);
+        dom.btnBackupMenu.setAttribute('aria-expanded', String(willOpen));
+      }
+
+      /**
+       * Exports backup JSON, using showSaveFilePicker when available so users can pick a save location/folder.
+       */
+      async function exportJson() {
+        const payload = {
+          app: 'fuel-tracker-prototype',
+          exportedAt: new Date().toISOString(),
+          records: state.records,
+        };
+        const jsonText = JSON.stringify(payload, null, 2);
+        const suggestedName = `fuel-records-${getTodayISO()}.json`;
+
+        if (typeof window.showSaveFilePicker === 'function') {
+          try {
+            const handle = await window.showSaveFilePicker({
+              suggestedName,
+              types: [
+                {
+                  description: 'JSON バックアップファイル',
+                  accept: { 'application/json': ['.json'] },
+                },
+              ],
+            });
+            const writable = await handle.createWritable();
+            await writable.write(jsonText);
+            await writable.close();
+            showToast(`「${handle.name || suggestedName}」に保存しました。`, 'success');
+            return;
+          } catch (err) {
+            if (err && err.name === 'AbortError') {
+              showToast('保存をキャンセルしました。', 'info');
+              return;
+            }
+            console.warn('showSaveFilePicker fallback triggered:', err);
+          }
+        }
+
+        const blob = new Blob([jsonText], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = suggestedName;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        showToast('給油データをJSONファイルで保存しました。', 'success');
+      }
+
+      function importJsonFile(file) {
+        const reader = new FileReader();
+        reader.onerror = () => showToast('JSONファイルの読み込みに失敗しました。', 'error');
+        reader.onload = () => {
+          try {
+            const parsed = JSON.parse(reader.result);
+            const rawList = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.records) ? parsed.records : null;
+            if (!rawList) {
+              showToast('有効な給油データ形式ではありません。', 'error');
+              return;
+            }
+            const validList = rawList.map(sanitizeRecord).filter(Boolean);
+            if (validList.length === 0) {
+              showToast('取り込める有効な記録が見つかりませんでした。', 'warning');
+              return;
+            }
+            openConfirm(
+              'JSONデータの取り込み',
+              `${validList.length}件の記録を読み込みます。現在の記録を置き換えますか？（キャンセルすると既存データに追記します）`,
+              null
+            );
+            // Replace default action with custom two-choice behavior via toast/buttons
+            dom.btnConfirmOk.textContent = '置き換える';
+            dom.btnConfirmCancel.textContent = '追記する';
+            state.pendingConfirmAction = (choice) => {
+              if (choice === 'ok') {
+                state.records = validList;
+              } else {
+                const existingIds = new Set(state.records.map((r) => r.id));
+                const merged = validList.map((item) =>
+                  existingIds.has(item.id)
+                    ? { ...item, id: `imp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}` }
+                    : item
+                );
+                state.records = [...state.records, ...merged];
+              }
+              saveRecords();
+              renderAll();
+              showToast('JSONデータを取り込みました。', 'success');
+            };
+          } catch (err) {
+            console.error('JSON import error:', err);
+            showToast('JSONの解析に失敗しました。', 'error');
+          }
+        };
+        reader.readAsText(file);
+      }
+
+      // =========================================================================
+      // 11. Event Listeners Setup
+      // =========================================================================
+      function bindEvents() {
+        // Photo input handlers with compression
+        dom.inputReceiptPhoto.addEventListener('change', async (e) => {
+          const file = e.target.files && e.target.files[0];
+          if (!file) return;
+          try {
+            const compressed = await compressImageFile(file);
+            state.draftReceiptPhoto = compressed;
+            dom.previewReceiptImg.src = compressed;
+            dom.previewReceiptBox.classList.remove('hidden');
+          } catch (err) {
+            showToast(err.message || 'レシート画像の処理に失敗しました。', 'error');
+          }
+        });
+
+        dom.inputOdometerPhoto.addEventListener('change', async (e) => {
+          const file = e.target.files && e.target.files[0];
+          if (!file) return;
+          try {
+            const compressed = await compressImageFile(file);
+            state.draftOdometerPhoto = compressed;
+            dom.previewOdometerImg.src = compressed;
+            dom.previewOdometerBox.classList.remove('hidden');
+          } catch (err) {
+            showToast(err.message || 'オドメーター画像の処理に失敗しました。', 'error');
+          }
+        });
+
+        dom.btnClearReceipt.addEventListener('click', () => {
+          state.draftReceiptPhoto = null;
+          dom.inputReceiptPhoto.value = '';
+          dom.previewReceiptBox.classList.add('hidden');
+          dom.previewReceiptImg.removeAttribute('src');
+        });
+
+        dom.btnClearOdometer.addEventListener('click', () => {
+          state.draftOdometerPhoto = null;
+          dom.inputOdometerPhoto.value = '';
+          dom.previewOdometerBox.classList.add('hidden');
+          dom.previewOdometerImg.removeAttribute('src');
+        });
+
+        dom.btnRunOcr.addEventListener('click', runOcrOnSelectedPhotos);
+
+        // Live numeric syncing & MPG preview
+        dom.inputLiters.addEventListener('input', () => {
+          syncPriceAndCostFields('liters');
+          updateFormLiveCalculations();
+        });
+        dom.inputUnitPrice.addEventListener('input', () => {
+          syncPriceAndCostFields('price');
+          updateFormLiveCalculations();
+        });
+        dom.inputTotalCost.addEventListener('input', () => {
+          syncPriceAndCostFields('cost');
+          updateFormLiveCalculations();
+        });
+        dom.inputOdometer.addEventListener('input', updateFormLiveCalculations);
+        dom.inputFullTank.addEventListener('change', updateFormLiveCalculations);
+
+        dom.btnClearForm.addEventListener('click', clearForm);
+
+        // Submit new record
+        dom.form.addEventListener('submit', (e) => {
+          e.preventDefault();
+          dom.formError.classList.add('hidden');
+          dom.formError.textContent = '';
+
+          syncPriceAndCostFields('ocr');
+
+          const dateVal = dom.inputDate.value;
+          const stationVal = dom.inputStation.value.trim();
+          const odometerVal = parseFloat(dom.inputOdometer.value);
+          const litersVal = parseFloat(dom.inputLiters.value);
+          const unitPriceVal = parseFloat(dom.inputUnitPrice.value);
+          const totalCostVal = parseFloat(dom.inputTotalCost.value);
+          const fullTankVal = dom.inputFullTank.checked;
+
+          if (!dateVal) {
+            dom.formError.textContent = '給油日を入力してください。';
+            dom.formError.classList.remove('hidden');
+            return;
+          }
+          if (!Number.isFinite(odometerVal) || odometerVal < 0) {
+            dom.formError.textContent = '総走行距離（オドメーター）を0以上の数値で入力してください。';
+            dom.formError.classList.remove('hidden');
+            return;
+          }
+          if (!Number.isFinite(litersVal) || litersVal <= 0) {
+            dom.formError.textContent = '給油量を0より大きい数値で入力してください。';
+            dom.formError.classList.remove('hidden');
+            return;
+          }
+
+          const newRecord = sanitizeRecord({
+            id: `rec-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            date: dateVal,
+            station: stationVal,
+            odometer: odometerVal,
+            liters: litersVal,
+            unitPrice: Number.isFinite(unitPriceVal) && unitPriceVal > 0 ? unitPriceVal : 0,
+            totalCost: Number.isFinite(totalCostVal) && totalCostVal > 0 ? totalCostVal : 0,
+            fullTank: fullTankVal,
+            receiptPhoto: state.draftReceiptPhoto,
+            odometerPhoto: state.draftOdometerPhoto,
+          });
+
+          if (!newRecord) {
+            dom.formError.textContent = '入力内容を確認してください。';
+            dom.formError.classList.remove('hidden');
+            return;
+          }
+
+          state.records.push(newRecord);
+          saveRecords();
+          renderAll();
+          clearForm();
+          showToast('給油記録を保存しました。', 'success');
+        });
+
+        // Chart metric tabs
+        const setChartMode = (mode, activeTab) => {
+          state.chartMetric = mode;
+          [dom.tabChartPrice, dom.tabChartMpg, dom.tabChartBoth].forEach((btn) => {
+            const isActive = btn === activeTab;
+            btn.setAttribute('aria-selected', String(isActive));
+            btn.className = isActive
+              ? 'px-3 py-1.5 rounded-lg text-xs font-semibold bg-white text-slate-900 shadow-2xs transition cursor-pointer'
+              : 'px-3 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:text-slate-900 transition cursor-pointer';
+          });
+          renderTrendChart(computeAnalytics(state.records));
+        };
+
+        dom.tabChartPrice.addEventListener('click', () => setChartMode('price', dom.tabChartPrice));
+        dom.tabChartMpg.addEventListener('click', () => setChartMode('mpg', dom.tabChartMpg));
+        dom.tabChartBoth.addEventListener('click', () => setChartMode('both', dom.tabChartBoth));
+
+        // Filter & Period Breakdown handlers
+        const syncPresetButtons = (activePreset) => {
+          state.filters.preset = activePreset;
+          document.querySelectorAll('.preset-btn').forEach((btn) => {
+            const isActive = btn.getAttribute('data-preset') === activePreset;
+            btn.className = isActive
+              ? 'preset-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-sky-600 text-white cursor-pointer'
+              : 'preset-btn px-2.5 py-1 rounded-lg text-[11px] font-medium bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 cursor-pointer';
+          });
+        };
+
+        const applyFilterChange = (manualDates = false) => {
+          state.filters.startDate = dom.filterStartDate.value;
+          state.filters.endDate = dom.filterEndDate.value;
+          state.filters.tankMode = dom.filterTankMode.value;
+          state.filters.keyword = dom.filterKeyword.value;
+          if (manualDates) {
+            syncPresetButtons('custom');
+          }
+          renderRecordsList(computeAnalytics(state.records));
+        };
+
+        dom.filterStartDate.addEventListener('change', () => applyFilterChange(true));
+        dom.filterEndDate.addEventListener('change', () => applyFilterChange(true));
+        dom.filterTankMode.addEventListener('change', () => applyFilterChange(false));
+        dom.filterKeyword.addEventListener('input', () => applyFilterChange(false));
+
+        document.querySelectorAll('.preset-btn').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const preset = btn.getAttribute('data-preset');
+            const today = getTodayISO();
+            if (preset === 'all') {
+              dom.filterStartDate.value = '';
+              dom.filterEndDate.value = '';
+            } else if (preset === 'this-month') {
+              dom.filterStartDate.value = `${today.slice(0, 7)}-01`;
+              dom.filterEndDate.value = today;
+            } else if (preset === 'last-30') {
+              dom.filterStartDate.value = shiftDateISO(-30);
+              dom.filterEndDate.value = today;
+            } else if (preset === 'last-90') {
+              dom.filterStartDate.value = shiftDateISO(-90);
+              dom.filterEndDate.value = today;
+            } else if (preset === 'this-year') {
+              dom.filterStartDate.value = `${today.slice(0, 4)}-01-01`;
+              dom.filterEndDate.value = today;
+            }
+            syncPresetButtons(preset);
+            applyFilterChange(false);
+          });
+        });
+
+        dom.btnResetFilters.addEventListener('click', () => {
+          dom.filterStartDate.value = '';
+          dom.filterEndDate.value = '';
+          dom.filterTankMode.value = 'all';
+          dom.filterKeyword.value = '';
+          syncPresetButtons('all');
+          applyFilterChange(false);
+        });
+
+        const setPeriodGroupBy = (mode) => {
+          state.periodGroupBy = mode;
+          dom.btnGroupMonth.className =
+            mode === 'month'
+              ? 'px-2.5 py-1 rounded-md text-[11px] font-semibold bg-white text-slate-900 shadow-2xs cursor-pointer'
+              : 'px-2.5 py-1 rounded-md text-[11px] font-medium text-slate-600 hover:text-slate-900 cursor-pointer';
+          dom.btnGroupYear.className =
+            mode === 'year'
+              ? 'px-2.5 py-1 rounded-md text-[11px] font-semibold bg-white text-slate-900 shadow-2xs cursor-pointer'
+              : 'px-2.5 py-1 rounded-md text-[11px] font-medium text-slate-600 hover:text-slate-900 cursor-pointer';
+          renderRecordsList(computeAnalytics(state.records));
+        };
+
+        dom.btnGroupMonth.addEventListener('click', () => setPeriodGroupBy('month'));
+        dom.btnGroupYear.addEventListener('click', () => setPeriodGroupBy('year'));
+
+        // Delegated click handlers for record actions (photo modal & delete)
+        const handleRecordActionClick = (e) => {
+          const photoBtn = e.target.closest('.btn-view-photo');
+          if (photoBtn) {
+            const id = photoBtn.getAttribute('data-photo-id');
+            openPhotoModal(id);
+            return;
+          }
+
+          const delBtn = e.target.closest('.btn-delete-record');
+          if (delBtn) {
+            const id = delBtn.getAttribute('data-delete-id');
+            const target = state.records.find((r) => r.id === id);
+            if (!target) return;
+            dom.btnConfirmOk.textContent = '削除する';
+            dom.btnConfirmCancel.textContent = 'キャンセル';
+            openConfirm(
+              '記録の削除',
+              `${target.date}（走行距離 ${formatNumber(target.odometer, 1)} km）の給油記録を削除しますか？`,
+              () => {
+                state.records = state.records.filter((r) => r.id !== id);
+                saveRecords();
+                renderAll();
+                showToast('記録を削除しました。', 'info');
+              }
+            );
+          }
+        };
+
+        dom.recordsTbody.addEventListener('click', handleRecordActionClick);
+        dom.recordsMobileList.addEventListener('click', handleRecordActionClick);
+
+        // Photo modal close
+        dom.btnClosePhotoModal.addEventListener('click', closePhotoModal);
+        dom.photoModal.addEventListener('click', (e) => {
+          if (e.target === dom.photoModal) closePhotoModal();
+        });
+
+        // Confirm modal buttons (OK / Cancel / Backdrop)
+        dom.btnConfirmOk.addEventListener('click', () => {
+          const action = state.pendingConfirmAction;
+          closeConfirm();
+          if (typeof action === 'function') {
+            action('ok');
+          }
+        });
+
+        dom.btnConfirmCancel.addEventListener('click', () => {
+          const action = state.pendingConfirmAction;
+          closeConfirm();
+          if (typeof action === 'function') {
+            action('cancel');
+          }
+        });
+
+        dom.confirmModal.addEventListener('click', (e) => {
+          if (e.target === dom.confirmModal) {
+            closeConfirm();
+          }
+        });
+
+        // Sample data, Backup Menu, Export, Import, Reset
+        const triggerLoadSample = () => {
+          dom.btnConfirmOk.textContent = '読み込む';
+          dom.btnConfirmCancel.textContent = 'キャンセル';
+          openConfirm(
+            'サンプルデータの読み込み',
+            'サンプル給油記録（5件）を読み込みます。既存の記録がある場合は置き換わります。',
+            () => {
+              state.records = SAMPLE_RECORDS.map((r) => ({ ...r }));
+              saveRecords();
+              renderAll();
+              showToast('サンプル給油データを読み込みました。', 'success');
+            }
+          );
+        };
+
+        dom.btnBackupMenu.addEventListener('click', (e) => {
+          e.stopPropagation();
+          toggleBackupMenu();
+        });
+
+        document.addEventListener('click', (e) => {
+          if (!dom.backupPopover.classList.contains('hidden') && !dom.backupPopover.contains(e.target) && !dom.btnBackupMenu.contains(e.target)) {
+            toggleBackupMenu(true);
+          }
+        });
+
+        dom.menuBackupSave.addEventListener('click', async () => {
+          toggleBackupMenu(true);
+          await exportJson();
+        });
+
+        dom.menuBackupLoad.addEventListener('click', () => {
+          toggleBackupMenu(true);
+          dom.inputImportJson.click();
+        });
+
+        dom.menuBackupDeleteAll.addEventListener('click', () => {
+          toggleBackupMenu(true);
+          if (state.records.length === 0) {
+            showToast('削除する記録はありません。', 'info');
+            return;
+          }
+          dom.btnConfirmOk.textContent = 'すべて削除';
+          dom.btnConfirmCancel.textContent = 'キャンセル';
+          openConfirm(
+            'すべての記録を削除',
+            `保存されている ${state.records.length} 件の給油記録と写真をすべて削除しますか？この操作は元に戻せません。`,
+            () => {
+              state.records = [];
+              saveRecords();
+              renderAll();
+              showToast('すべての記録を削除しました。', 'info');
+            }
+          );
+        });
+
+        dom.btnLoadSampleInline.addEventListener('click', triggerLoadSample);
+        dom.btnEmptyLoadSample.addEventListener('click', triggerLoadSample);
+
+        dom.inputImportJson.addEventListener('change', (e) => {
+          const file = e.target.files && e.target.files[0];
+          if (file) {
+            importJsonFile(file);
+            e.target.value = '';
+          }
+        });
+
+        // Redraw responsive SVG chart on window resize
+        let resizeTimer = null;
+        window.addEventListener('resize', () => {
+          clearTimeout(resizeTimer);
+          resizeTimer = setTimeout(() => {
+            renderTrendChart(computeAnalytics(state.records));
+          }, 120);
+        });
+      }
+
+      // =========================================================================
+      // 12. Initialization
+      // =========================================================================
+      function init() {
+        dom.inputDate.value = getTodayISO();
+        loadRecords();
+        bindEvents();
+        renderAll();
+      }
+
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', init);
+      } else {
+        init();
+      }
+    })();
+  </script>
+</body>
+</html>
