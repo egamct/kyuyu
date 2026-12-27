@@ -801,7 +801,15 @@
           odometer: 44392,
           liters: 34.9,
           unitPrice: 175.5,
-      // Application State
+          totalCost: 6125,
+          fullTank: true,
+          receiptPhoto: null,
+          odometerPhoto: null,
+        },
+      ];
+
+      // =========================================================================
+      // 2. Application State
       // =========================================================================
       const state = {
         records: [],
@@ -942,26 +950,26 @@
         dom.confirmModal.classList.remove('hidden');
       }
 
-      function closeConfirm() {
-        state.pendingConfirmAction = null;
-        dom.confirmModal.classList.add('hidden');
-      }
-
-      function formatNumber(val, decimals = 1) {
-        if (val === null || val === undefined || Number.isNaN(val) || !Number.isFinite(val)) {
-          return '—';
-        }
-        return Number(val).toLocaleString('ja-JP', {
-          minimumFractionDigits: decimals,
-          maximumFractionDigits: decimals,
-        });
-      }
-
-      function formatCurrency(val) {
-        if (val === null || val === undefined || Number.isNaN(val) || !Number.isFinite(val)) {
-          return '—';
-        }
-        return Math.round(Number(val)).toLocaleString('ja-JP');
+      function showToast(message, type = 'info') {
+        const colors = {
+          info: 'bg-sky-50 border-sky-200 text-sky-800',
+          success: 'bg-emerald-50 border-emerald-200 text-emerald-800',
+          warning: 'bg-amber-50 border-amber-200 text-amber-800',
+          error: 'bg-rose-50 border-rose-200 text-rose-800',
+        };
+        const el = document.createElement('div');
+        el.className = `rounded-xl border px-4 py-2.5 text-xs sm:text-sm font-medium shadow-2xs flex items-center justify-between gap-3 ${colors[type] || colors.info}`;
+        const span = document.createElement('span');
+        span.textContent = message;
+        const closeBtn = document.createElement('button');
+        closeBtn.type = 'button';
+        closeBtn.textContent = '×';
+        closeBtn.className = 'text-base leading-none opacity-60 hover:opacity-100 cursor-pointer shrink-0';
+        closeBtn.addEventListener('click', () => el.remove());
+        el.appendChild(span);
+        el.appendChild(closeBtn);
+        dom.toastContainer.appendChild(el);
+        setTimeout(() => el.remove(), 4500);
       }
 
       // =========================================================================
@@ -1619,6 +1627,84 @@
           if (pricePts.length > 0) {
             if (pricePts.length > 1) {
               svg.appendChild(
+                createEl('path', {
+                  d: buildLinePath(pricePts, yPrice),
+                  fill: 'none',
+                  stroke: '#0284c7',
+                  'stroke-width': '2.5',
+                  'stroke-linejoin': 'round',
+                  'stroke-linecap': 'round',
+                })
+              );
+            }
+            pricePts.forEach((d) => {
+              const isSelected = d.index === state.selectedChartIndex;
+              const circle = createEl('circle', {
+                cx: xAt(d.index),
+                cy: yPrice(d.val),
+                r: isSelected ? '6' : '4',
+                fill: isSelected ? '#0284c7' : '#ffffff',
+                stroke: '#0284c7',
+                'stroke-width': '2.5',
+                style: 'cursor:pointer',
+              });
+              circle.addEventListener('mouseenter', () => {
+                state.selectedChartIndex = d.index;
+                updateChartInspector(points[d.index]);
+              });
+              circle.addEventListener('click', () => {
+                state.selectedChartIndex = d.index;
+                updateChartInspector(points[d.index]);
+              });
+              svg.appendChild(circle);
+            });
+          }
+        }
+
+        // Draw MPG Series
+        if (state.chartMetric === 'mpg' || state.chartMetric === 'both') {
+          const mpgPts = points
+            .map((p, index) => ({ index, val: p.tripMpg }))
+            .filter((d) => d.val !== null && d.val > 0);
+
+          if (mpgPts.length > 0) {
+            if (mpgPts.length > 1) {
+              svg.appendChild(
+                createEl('path', {
+                  d: buildLinePath(mpgPts, yMpg),
+                  fill: 'none',
+                  stroke: '#059669',
+                  'stroke-width': '2.5',
+                  'stroke-linejoin': 'round',
+                  'stroke-linecap': 'round',
+                })
+              );
+            }
+            mpgPts.forEach((d) => {
+              const isSelected = d.index === state.selectedChartIndex;
+              const circle = createEl('circle', {
+                cx: xAt(d.index),
+                cy: yMpg(d.val),
+                r: isSelected ? '6' : '4',
+                fill: isSelected ? '#059669' : '#ffffff',
+                stroke: '#059669',
+                'stroke-width': '2.5',
+                style: 'cursor:pointer',
+              });
+              circle.addEventListener('mouseenter', () => {
+                state.selectedChartIndex = d.index;
+                updateChartInspector(points[d.index]);
+              });
+              circle.addEventListener('click', () => {
+                state.selectedChartIndex = d.index;
+                updateChartInspector(points[d.index]);
+              });
+              svg.appendChild(circle);
+            });
+          }
+        }
+      }
+
       function getFilteredRecords(chronologicalRecords) {
         const { startDate, endDate, tankMode, keyword } = state.filters;
         const kw = keyword.trim().toLowerCase();
@@ -1949,9 +2035,7 @@
 
       // =========================================================================
       // 11. Event Listeners Setup
-      // =========================================================================
-      function bindEvents() {
-        // Photo input handlers with compression
+        // Photo input handlers with compression + auto OCR trigger
         dom.inputReceiptPhoto.addEventListener('change', async (e) => {
           const file = e.target.files && e.target.files[0];
           if (!file) return;
@@ -1960,6 +2044,7 @@
             state.draftReceiptPhoto = compressed;
             dom.previewReceiptImg.src = compressed;
             dom.previewReceiptBox.classList.remove('hidden');
+            runOcrOnSelectedPhotos();
           } catch (err) {
             showToast(err.message || 'レシート画像の処理に失敗しました。', 'error');
           }
@@ -1973,6 +2058,7 @@
             state.draftOdometerPhoto = compressed;
             dom.previewOdometerImg.src = compressed;
             dom.previewOdometerBox.classList.remove('hidden');
+            runOcrOnSelectedPhotos();
           } catch (err) {
             showToast(err.message || 'オドメーター画像の処理に失敗しました。', 'error');
           }
